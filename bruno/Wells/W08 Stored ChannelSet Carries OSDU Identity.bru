@@ -1,0 +1,40 @@
+meta {
+  name: W08 Stored ChannelSet Carries OSDU Identity
+  type: http
+  seq: 8
+}
+
+get {
+  url: {{host}}/dataspaces/{{wellsDataspaceId}}/resources/witsml21.ChannelSet/9629c69f-47f0-533d-941e-93728dabf5de?$format=json
+  body: none
+  auth: none
+}
+
+headers {
+  data-partition-id: {{data-partition-id}}
+  Authorization: Bearer {{access_token}}
+}
+
+docs {
+  T-W1.4 provenance. The stored ChannelSet carries the OSDU record id as
+  Aliases[authority=osdu], the imported version as the EML 2.3
+  ExtensionNameValue osdu:sourceVersion (ExtraMetadata is EML 2.0 only and would
+  be dropped by the schema parser), and points at the uuidV5 Wellbore.
+}
+
+tests {
+  test("status is 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+
+  test("alias + provenance + wellbore link", function () {
+    const b = [].concat(res.getBody())[0];
+    const alias = (b.Aliases || []).find(a => a.Authority === "osdu");
+    expect(alias && alias.Identifier).to.equal("osdu:work-product-component--WellLog:SYNTH-LOG-X");
+    const meta = {};
+    for (const m of [].concat(b.ExtensionNameValue || [])) { meta[m.Name] = m.Value && m.Value._ !== undefined ? m.Value._ : m.Value; }
+    expect(String(meta["osdu:sourceVersion"])).to.equal("2");
+    expect(meta["osdu:sourceId"]).to.equal("osdu:work-product-component--WellLog:SYNTH-LOG-X");
+    expect(b.Wellbore.Uuid).to.equal("66d11b1c-baae-5369-ab19-c8c78ce327b2");
+  });
+}

@@ -1,0 +1,73 @@
+meta {
+  name: W35 Manifest Mints Master Data Once
+  type: http
+  seq: 35
+}
+
+post {
+  url: {{host}}/manifests/build
+  body: json
+  auth: none
+}
+
+headers {
+  data-partition-id: {{data-partition-id}}
+  Authorization: Bearer {{access_token}}
+}
+
+body:json {
+  {
+    "uris": ["eml:///dataspace('{{wellsDataspaceIdRaw}}')"],
+    "typePatterns": ["witsml21.Well", "witsml21.Wellbore", "witsml21.ChannelSet"],
+    "createMissingReferences": true
+  }
+}
+
+docs {
+  T-W3.4 (UC-W3), first build with an empty catalog (stub Storage knows no
+  record). Master data: the alias-less seq-3 Well/Wellbore are minted as
+  osdu:master-data--Well|Wellbore:<uuid> (uuid -> SRN mapping is the identity);
+  the aliased WDMS-born pair keeps its catalog ids (osdu:master-data--
+  Well:SYNTH-1, osdu:master-data--Wellbore:SYNTH-1-B) verbatim. The minted
+  Wellbore's WellID points at the minted Well; WPCs reference their wellbore by
+  id; every record's DDMSDatasets names its RDDMS object.
+}
+
+tests {
+  test("status is 201", function () {
+    expect(res.getStatus()).to.equal(201);
+  });
+
+  test("exactly the four master-data records, ids by the identity rule", function () {
+    const md = res.getBody().MasterData.filter(r => /master-data--Well(bore)?:/.test(r.kind));
+    const ids = md.map(r => r.id).sort();
+    const expected = [
+      "osdu:master-data--Well:SYNTH-1",
+      "osdu:master-data--Wellbore:SYNTH-1-B",
+      "osdu:master-data--Well:" + bru.getVar("wellsWellUuid"),
+      "osdu:master-data--Wellbore:" + bru.getVar("wellsWellboreUuid")
+    ].sort();
+    expect(ids).to.deep.equal(expected);
+    const mintedWb = md.find(r => r.id === "osdu:master-data--Wellbore:" + bru.getVar("wellsWellboreUuid"));
+    expect(mintedWb.data.WellID).to.equal("osdu:master-data--Well:" + bru.getVar("wellsWellUuid") + ":");
+    for (const r of md) {
+      expect(r.data.DDMSDatasets, r.id + " DDMSDatasets").to.have.lengthOf(1);
+      expect(r.data.DDMSDatasets[0]).to.include("/dataspace('" + bru.getEnvVar("wellsDataspaceIdRaw") + "')/witsml21.");
+    }
+    bru.setVar("wdmsMintedIds", JSON.stringify(ids));
+  });
+
+  test("work product components point at the catalog wellbore ids", function () {
+    const wpcs = res.getBody().Data.WorkProductComponents;
+    const logs = wpcs.filter(w => w.kind.includes("WellLog"));
+    // an imported ChannelSet round-trips to its catalog WellLog id (alias)
+    expect(logs.map(w => w.id).sort()).to.deep.equal([
+      "osdu:work-product-component--WellLog:SYNTH-LOG-OTHER",
+      "osdu:work-product-component--WellLog:SYNTH-LOG-X",
+      "osdu:work-product-component--WellLog:SYNTH-LOG-Y"
+    ]);
+    const wbIds = new Set(logs.map(w => w.data.WellboreID));
+    expect(wbIds.has("osdu:master-data--Wellbore:SYNTH-1-B:")).to.equal(true);
+    expect(wbIds.has("osdu:master-data--Wellbore:" + bru.getVar("wellsWellboreUuid") + ":")).to.equal(true);
+  });
+}

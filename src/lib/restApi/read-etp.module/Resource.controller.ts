@@ -16,6 +16,7 @@
 // ============================================================================
 
 import {
+  ConflictException,
   Controller,
   Delete,
   Get,
@@ -34,6 +35,7 @@ import { Type } from "class-transformer";
 
 import {
   ApiBearerAuth,
+  ApiConflictResponse,
   ApiDefaultResponse,
   ApiForbiddenResponse,
   ApiGoneResponse,
@@ -77,13 +79,16 @@ import {
   dataObjectTypePattern,
   dataObjectTypeRegexp,
   dataObjectTypesPattern,
+  dataspaceIdsQueryParam,
   errorMessageSchema,
   extractDataPartitionId,
   extractToken,
+  extractUserInfo,
   findResources,
   getSchemasForType,
   graphResources,
   httpErrorFromEtpError,
+  parseDataspaceIdsToUris,
   partitionPattern,
   patternString,
   sliceArray,
@@ -91,7 +96,10 @@ import {
   toDate,
   toJSonCustomData,
   transactionIdQueryParam,
-  webSocketSessionTerminatedSchema
+  webSocketSessionTerminatedSchema,
+  appendLinkHeader,
+  applyDeprecatedRouteHeaders,
+  splitRequestUrl
 } from "../ControllerUtils";
 
 import express from "express";
@@ -126,6 +134,26 @@ import { createHash } from "crypto";
 const logger = logging.getLogger("EtpClient");
 
 /**
+ * Map a lock / unlock failure to HTTP. The store reports lock-state
+ * conflicts ("Dataspace is already locked", "already unlocked", or a refusal
+ * because a dependent `intoExisting` clone still references the source)
+ * as per-URI errors; those are 409 Conflict, not 404. Everything else keeps
+ * the generic ETP mapping (404 for a missing dataspace, 401/403, ...).
+ */
+const lockStateError = (err: unknown, dataspaceId: string) => {
+  const message =
+    err && typeof err === "object" && "message" in err
+      ? String((err as { message: unknown }).message ?? "")
+      : String(err);
+  if (/already (un)?locked|still locked|locked by|referenced by|depend/i.test(message)) {
+    return new ConflictException({
+      description: `Dataspace ${dataspaceId}: ${message.replace(/^\d+ failures on \d+ request: /, "")}`
+    });
+  }
+  return httpErrorFromEtpError(err);
+};
+
+/**
  * Rejection raised by {@link raceWithTimeout} when a wrapped promise does not
  * settle within its deadline. Callers distinguish it via `instanceof` so a
  * slow ETP round-trip can be surfaced as an HTTP 408 instead of hanging until
@@ -158,12 +186,6 @@ const RDF_ALTERNATES: ReadonlyArray<readonly [RdfFormat, string]> = [
   ["ntriples", RDF_MIME_NTRIPLES]
 ];
 
-/** Split a request URL into its path and query-string parts. */
-const splitUrl = (req?: express.Request): [string, string] => {
-  const [path, qs = ""] = (req?.originalUrl ?? req?.url ?? "").split("?");
-  return [path, qs];
-};
-
 /**
  * Build `Link` header values advertising the RDF alternate representations of
  * the current resource (via `?format=`). Only emitted on the default JSON
@@ -171,7 +193,7 @@ const splitUrl = (req?: express.Request): [string, string] => {
  */
 const rdfAlternateLinks = (req?: express.Request): string[] => {
   if (!req) return [];
-  const [path, qs] = splitUrl(req);
+  const [path, qs] = splitRequestUrl(req);
   return RDF_ALTERNATES.map(([fmt, mime]) => {
     const p = new URLSearchParams(qs);
     p.set("format", fmt);
@@ -187,7 +209,7 @@ const paginationLinks = (
   top?: number
 ): string[] => {
   if (!req || top === undefined) return [];
-  const [path, qs] = splitUrl(req);
+  const [path, qs] = splitRequestUrl(req);
   const make = (newSkip: number, rel: string): string => {
     const p = new URLSearchParams(qs);
     p.set("$skip", String(newSkip));
@@ -198,6 +220,29 @@ const paginationLinks = (
   if (skip + top < total) links.push(make(skip + top, "next"));
   if (skip > 0) links.push(make(Math.max(0, skip - top), "prev"));
   return links;
+};
+
+/**
+ * Date the top-level `/graph/…` routes were deprecated in favour of the
+ * `?edges=true` flag on the `/resources/…` routes (a8e7afa3).
+ */
+const GRAPH_ROUTES_DEPRECATED_AT = new Date("2026-09-03T00:00:00Z");
+
+/**
+ * Deprecation headers for the `/graph/…` routes. The successor is the same
+ * request on the canonical `/resources/…` path with `edges=true`, which is
+ * exactly what each deprecated route's description recommends.
+ */
+export const applyDeprecatedGraphRouteHeaders = (
+  request?: express.Request,
+  response?: express.Response
+): void => {
+  if (!request || !response) return;
+  const [path, qs] = splitRequestUrl(request);
+  const p = new URLSearchParams(qs);
+  p.set("edges", "true");
+  const successor = `${path.replace("/graph/", "/resources/")}?${p.toString()}`;
+  applyDeprecatedRouteHeaders(response, GRAPH_ROUTES_DEPRECATED_AT, successor);
 };
 
 /** Compute a weak ETag for a response payload. */
@@ -222,11 +267,10 @@ const applyGraphResponseHeaders = (
   const etag = weakEtag(payload);
   response.setHeader("ETag", etag);
 
-  const links: string[] = [
+  appendLinkHeader(response, [
     ...(isRdf ? [] : rdfAlternateLinks(request)),
     ...paginationLinks(request, page.total, page.skip, page.top)
-  ];
-  if (links.length > 0) response.setHeader("Link", links.join(", "));
+  ]);
 
   const ifNoneMatch = request?.headers["if-none-match"];
   if (ifNoneMatch && ifNoneMatch === etag) {
@@ -242,7 +286,7 @@ const applyGraphResponseHeaders = (
  * `Accept` header or an explicit `?format=`. Returns `undefined` for the
  * default JSON response.
  */
-const resolveGraphOutput = (
+export const resolveGraphOutput = (
   accept?: string,
   format?: string
 ): { rdf?: RdfFormat; export?: GraphExportFormat } | undefined => {
@@ -265,6 +309,84 @@ const serializeGraphOutput = (
 /** Minimal graph shape accepted by the serializers (matches ResourceGraphDto). */
 type RdfGraphLike = Parameters<typeof serializeGraph>[0];
 
+/**
+ * Graph / RDF projection of a single data object and its relationships
+ * (`GET …/resources/{type}/{guid}?$format=turtle|jsonld|ntriples|csv|graphml`).
+ * Writes the serialized graph to `response` (honours ETag / 304).
+ */
+export const sendObjectGraphProjection = async (
+  params: FindInObjectParams,
+  opts: { version?: string; depth?: number; format?: string; transactionId?: string },
+  request: express.Request,
+  response: express.Response
+): Promise<void> => {
+  const { version, depth, format, transactionId } = opts;
+  logger.info(
+    `Received request for RDF projection of dataspace: ${params.dataspaceId}, type: ${params.dataObjectType}, guid: ${params.guid}`
+  );
+  const output = resolveGraphOutput(request?.headers.accept, format) ?? {
+    rdf: "turtle" as RdfFormat
+  };
+  const m = dataObjectTypeRegexp.exec(params.dataObjectType);
+  const uri = EtpUri.createObjectUri(
+    params.dataspaceId,
+    m?.groups?.domainFamily ?? "",
+    m?.groups?.domainVersion ?? "",
+    m?.groups?.dataType ?? "",
+    params.guid,
+    version
+  ).uri;
+  let c = undefined;
+  try {
+    logger.info("Creating session...");
+    c = await createSession(
+      extractToken(request),
+      extractDataPartitionId(request),
+      undefined,
+      transactionId,
+      extractUserInfo(request)
+    );
+    logger.info("Session created successfully.");
+    logger.info("Fetching object graph...");
+    const graph = await graphResources(
+      c,
+      {
+        uri,
+        depth: depth ?? 1,
+        dataObjectTypes: [],
+        navigableEdges: "Both" as const
+      },
+      { top: undefined, skip: undefined, filter: undefined },
+      "self",
+      false
+    );
+    logger.info("Object graph fetched successfully.");
+    if (!transactionId) {
+      logger.info("Closing session...");
+      await c.closeSession();
+      logger.info("Session closed successfully.");
+    }
+    c = undefined;
+    const graphDto = sendGraph(undefined, undefined, graph);
+    const total = [...graph.values()].length;
+    const { body, contentType } = serializeGraphOutput(graphDto, output);
+    response.type(contentType);
+    if (applyGraphResponseHeaders(request, response, body, true, { total })) {
+      response.end();
+      return;
+    }
+    response.send(body);
+  } catch (err) {
+    logger.error(
+      `Error occurred while building RDF projection for dataspace ${params.dataspaceId}: ${err}`
+    );
+    if (!transactionId) {
+      await c?.closeSession();
+    }
+    throw httpErrorFromEtpError(err);
+  }
+};
+
 export const uriPattern =
   /^(?<protocol>(?:[^:]+)s?)?:\/\/(?:(?<user>[^:\n\r]+):(?<pass>[^@\n\r]+)@)?(?<host>(?:www\.)?(?:[^:\/\n\r]+))(?::(?<port>\d+))?\/?(?<request>[^?#\n\r]+)?\??(?<query>[^#\n\r]*)?\#?(?<anchor>[^\n\r]*)?$/;
 
@@ -277,8 +399,6 @@ export const dataspaceUriPattern =
 export const dataspacePathPattern = /^[^\r\n'"]+$/;
 
 export const validNamePattern = /^[^\r\n]+$/;
-
-export const versionPattern = /^[^\r\n]+$/;
 
 export const datePattern =
   /^((?:(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}:\d{2}(?:.\d+)?))(Z|[+-]\d{2}:\d{2})?)$/;
@@ -298,7 +418,7 @@ export class DataspaceDto {
     name: "uri",
     maxLength: 2048,
     pattern: patternString(dataspaceUriPattern),
-    example: "eml:///dataspace('demo/Volve')"
+    example: "eml:///dataspace('demo/drogon')"
   })
   @Matches(dataspaceUriPattern)
   uri!: string;
@@ -306,7 +426,7 @@ export class DataspaceDto {
     name: "path",
     maxLength: 2048,
     pattern: patternString(dataspacePathPattern),
-    example: "demo/Volve"
+    example: "demo/drogon"
   })
   path!: string;
   @ApiProperty({
@@ -345,7 +465,7 @@ class ResourceDto {
   @ApiProperty({
     name: "uri",
     description: "Unique Resource Identifier of the resource",
-    example: `eml:///dataspace('demo/Volve')/resqml20.obj_TriangulatedSetRepresentation(a3f31b20-c93a-4682-8f6c-71be087202a4)`,
+    example: `eml:///dataspace('demo/drogon')/resqml20.obj_TriangulatedSetRepresentation(a3f31b20-c93a-4682-8f6c-71be087202a4)`,
     maxLength: 2048,
     pattern: patternString(emlUriPattern)
   })
@@ -366,7 +486,7 @@ class ResourceDto {
   @ApiProperty({
     name: "name",
     description: "Resource title",
-    example: "Depth_Hugin_Fm_Top_t",
+    example: "Depth_TopVolantis",
     maxLength: 2048,
     pattern: patternString(validNamePattern)
   })
@@ -445,7 +565,7 @@ class EdgeDto {
     name: "source",
     description: "Source resource uri",
     example:
-      "eml:///dataspace('demo/Volve')/resqml20.obj_TriangulatedSetRepresentation(a3f31b20-c93a-4682-8f6c-71be087202a4)",
+      "eml:///dataspace('demo/drogon')/resqml20.obj_TriangulatedSetRepresentation(a3f31b20-c93a-4682-8f6c-71be087202a4)",
     maxLength: 2048,
     pattern: patternString(emlUriPattern)
   })
@@ -457,7 +577,7 @@ class EdgeDto {
     name: "target",
     description: "Target resource uri",
     example:
-      "eml:///dataspace('demo/Volve')/resqml20.obj_TriangulatedSetRepresentation(a3f31b20-c93a-4682-8f6c-71be087202a4)",
+      "eml:///dataspace('demo/drogon')/resqml20.obj_TriangulatedSetRepresentation(a3f31b20-c93a-4682-8f6c-71be087202a4)",
     maxLength: 2048,
     pattern: patternString(pathPattern)
   })
@@ -735,6 +855,23 @@ export const edgesQueryParam: ApiQueryOptions = {
   }
 };
 
+export interface DeletedResourceDto {
+  uri: string;
+  deletedTime: Date;
+  customData: Record<string, unknown>;
+}
+
+export const deletedQueryParam: ApiQueryOptions = {
+  name: "deleted",
+  required: false,
+  description:
+    "If `true`, list the **tombstones** of the dataspace instead of its live resources: `{ uri, deletedTime, customData }` per deleted object (ETP Discovery `GetDeletedResources`), filtered by `dataObjectTypes` and `storeLastWriteFilter` (deleted since). Useful for cache invalidation / catalog sync. `edges`, `depth`, `$filter` and the RDF formats do not apply. Tracking depends on the ETP server.",
+  schema: {
+    type: "boolean",
+    default: false
+  }
+};
+
 export const rdfFormatQueryParam: ApiQueryOptions = {
   name: "format",
   required: false,
@@ -826,9 +963,10 @@ export default class ResourcesReadAPI {
   @ApiQuery(skipQueryParam)
   @ApiQuery(topQueryParam)
   @ApiQuery(storeLastWriteFilterQueryParam)
+  @ApiQuery(dataspaceIdsQueryParam)
   @ApiOperation({
     summary: "List dataspaces.",
-    description: `List all dataspaces available on the connected ETP server. Returns path, custom data, and timestamps for each.\n\n**Pagination**: Use \`$skip\` and \`$top\` for client-side pagination. \`storeLastWriteFilter\` returns only dataspaces modified after the given ISO timestamp.`,
+    description: `List all dataspaces available on the connected ETP server. Returns path, custom data, and timestamps for each.\n\n**Pagination**: Use \`$skip\` and \`$top\` for client-side pagination (applied after the store listing). \`storeLastWriteFilter\` returns only dataspaces modified after the given ISO timestamp and is evaluated by the store. \`dataspace\` (comma-separated ids) scopes the lookup to those dataspaces only - the store then authorizes just the requested dataspaces instead of every dataspace of the tenant, which is the fast path on large tenants.`,
     servers: swaggerServers
   })
   public async ListDataspaces(
@@ -836,9 +974,11 @@ export default class ResourcesReadAPI {
     @Query("$top", OptionalParseIntPipe) top?: number,
     @Query("storeLastWriteFilter", OptionalParseDatePipe)
     storeLastWriteFilter?: Date,
+    @Query("dataspace") dataspaceIds?: string,
     @Req() request?: express.Request
   ): Promise<Array<DataspaceDto>> {
     logger.info("Received request to list dataspaces.");
+    const uris = parseDataspaceIdsToUris(dataspaceIds);
     let c = undefined;
     try {
       logger.info("Creating session...");
@@ -849,11 +989,12 @@ export default class ResourcesReadAPI {
       logger.info("Session created successfully.");
 
       logger.info("Fetching dataspaces...");
-      const projects = await c.getDataspaces(
-        storeLastWriteFilter
+      const projects = await c.getDataspaces({
+        uris,
+        storeLastWriteFilter: storeLastWriteFilter
           ? BigInt(storeLastWriteFilter.getTime()) * BigInt(1000)
           : undefined
-      );
+      });
       logger.info("Dataspaces fetched successfully.");
 
       const pros = projects
@@ -941,6 +1082,7 @@ export default class ResourcesReadAPI {
    * @memberof ResourcesReadAPI
    */
   @Post(":dataspaceId/validate")
+  @HttpCode(200)
   @ApiOkResponse({
     description: "Validation report",
     schema: {
@@ -1153,9 +1295,11 @@ export default class ResourcesReadAPI {
     description: "Success",
     type: Boolean
   })
+  @ApiNotFoundResponse(errorMessageSchema("Dataspace not found", 404))
+  @ApiConflictResponse(errorMessageSchema("Dataspace is already locked", 409))
   @ApiOperation({
     summary: "Lock a dataspace",
-    description: `Set a dataspace to read-only. Write operations and delete will be rejected (403) while locked. Use \`DELETE /dataspaces/{dataspaceId}/lock\` to unlock.`,
+    description: `Set a dataspace to read-only. Write operations and delete will be rejected (403) while locked. Use \`DELETE /dataspaces/{dataspaceId}/lock\` to unlock. Locking an already locked dataspace answers 409.`,
     servers: swaggerServers
   })
   public async LockDataspace(
@@ -1173,7 +1317,7 @@ export default class ResourcesReadAPI {
       logger.info("Session created successfully.");
       const uri = EtpUri.createDataSpaceUri(params.dataspaceId);
       logger.info("Locking dataspace...");
-      const success = await c.lockDataspaces([uri.uri]);
+      const success = await c.lockDataspaces([uri.uri], { throwOnError: true });
       logger.info("Dataspace locked successfully.");
       logger.info("Closing session...");
       await c.closeSession();
@@ -1194,7 +1338,7 @@ export default class ResourcesReadAPI {
         `Error occurred while locking dataspace ${params.dataspaceId}: ${err}`
       );
       await c?.closeSession();
-      throw httpErrorFromEtpError(err);
+      throw lockStateError(err, params.dataspaceId);
     }
   }
 
@@ -1208,9 +1352,16 @@ export default class ResourcesReadAPI {
     description: "Success",
     type: Boolean
   })
+  @ApiNotFoundResponse(errorMessageSchema("Dataspace not found", 404))
+  @ApiConflictResponse(
+    errorMessageSchema(
+      "Dataspace is already unlocked, or is still locked by a dependent clone (`intoExisting`) that must be deleted first",
+      409
+    )
+  )
   @ApiOperation({
     summary: "Unlock a dataspace",
-    description: `Remove the read-only lock from a dataspace, allowing write operations again.`,
+    description: `Remove the read-only lock from a dataspace, allowing write operations again. Answers 409 when the dataspace is not locked, or when the store refuses because a dependent dataspace (created with \`intoExisting=true\`) still references it.`,
     servers: swaggerServers
   })
   public async UnlockDataspace(
@@ -1229,7 +1380,7 @@ export default class ResourcesReadAPI {
       const uri = EtpUri.createDataSpaceUri(params.dataspaceId);
       logger.debug(`Generated URI for dataspace: ${uri.uri}`);
       logger.info("Unlocking dataspace...");
-      const success = await c.unlockDataspaces([uri.uri]);
+      const success = await c.unlockDataspaces([uri.uri], { throwOnError: true });
       logger.info("Dataspace unlocked successfully.");
       logger.info("Closing session...");
       await c.closeSession();
@@ -1250,7 +1401,7 @@ export default class ResourcesReadAPI {
         `Error occurred while unlocking dataspace ${params.dataspaceId}: ${err}`
       );
       await c?.closeSession();
-      throw httpErrorFromEtpError(err);
+      throw lockStateError(err, params.dataspaceId);
     }
   }
 
@@ -1294,7 +1445,8 @@ export default class ResourcesReadAPI {
         extractToken(request),
         extractDataPartitionId(request),
         undefined,
-        transactionId
+        transactionId,
+        extractUserInfo(request)
       );
       logger.info("Session created successfully.");
       logger.info("Fetching dataspace types...");
@@ -1342,6 +1494,7 @@ export default class ResourcesReadAPI {
   @ApiQuery(edgesQueryParam)
   @ApiQuery(countObjectsQueryParam)
   @ApiQuery(rdfFormatQueryParam)
+  @ApiQuery(deletedQueryParam)
   @ApiQuery(transactionIdQueryParam)
   @ApiProduces(
     "application/json",
@@ -1354,7 +1507,7 @@ export default class ResourcesReadAPI {
   @ApiOkResponse(resourceResponse)
   @ApiOperation({
     summary: "List all resources in a dataspace",
-    description: `List all resources (data objects) in a dataspace as a **flat list** of nodes (URI, name, type, timestamps).\n\n**List vs graph**: By default this returns only the resource nodes. Set \`edges=true\` to additionally return the relationship **edges** between them (the relationship graph) - this makes the endpoint equivalent to the deprecated \`GET /dataspaces/{id}/graph/all\`.\n\n**Linked data**: Send \`Accept: text/turtle\` or \`Accept: application/ld+json\` to receive the relationship graph as RDF (edges are always included). ETP resource URIs are used verbatim as RDF subjects.\n\n**Filtering**: Use \`dataObjectTypes\` to restrict by type (e.g., \`resqml20.obj_IjkGridRepresentation\`), \`storeLastWriteFilter\` for incremental sync, and \`$filter\` for XPath content queries.\n\n**Graph traversal**: Set \`depth\` > 1 to recursively discover related resources. Combined with \`dataObjectTypes\`, this enables server-side deep search without N+1 client calls.\n\n**Pagination**: \`$skip\` and \`$top\` are applied client-side after fetching all results from ETP.`,
+    description: `List all resources (data objects) in a dataspace as a **flat list** of nodes (URI, name, type, timestamps).\n\n**List vs graph**: By default this returns only the resource nodes. Set \`edges=true\` to additionally return the relationship **edges** between them (the relationship graph) - this makes the endpoint equivalent to the deprecated \`GET /dataspaces/{id}/graph/all\`.\n\n**Linked data**: Send \`Accept: text/turtle\` or \`Accept: application/ld+json\` to receive the relationship graph as RDF (edges are always included). ETP resource URIs are used verbatim as RDF subjects.\n\n**Filtering**: Use \`dataObjectTypes\` to restrict by type (e.g., \`resqml20.obj_IjkGridRepresentation\`), \`storeLastWriteFilter\` for incremental sync, and \`$filter\` for XPath content queries.\n\n**Graph traversal**: Set \`depth\` > 1 to recursively discover related resources. Combined with \`dataObjectTypes\`, this enables server-side deep search without N+1 client calls.\n\n**Pagination**: \`$skip\` and \`$top\` are applied client-side after fetching all results from ETP.\n\n**Tombstones**: \`deleted=true\` returns the deleted resources (\`uri\`, \`deletedTime\`, \`customData\`) instead of the live ones, same \`dataObjectTypes\` / \`storeLastWriteFilter\` filters.`,
     servers: swaggerServers
   })
   public async ListResources(
@@ -1369,10 +1522,14 @@ export default class ResourcesReadAPI {
     @Query("edges", OptionalParseBoolPipe) edges = false,
     @Query("countObjects", OptionalParseBoolPipe) countObjects = false,
     @Query("format") format?: string,
+    @Query("deleted", OptionalParseBoolPipe) deleted = false,
     @Query("transactionId") transactionId?: string,
     @Req() request?: express.Request,
     @Res({ passthrough: true }) response?: express.Response
-  ): Promise<ResourceDto[] | ResourceGraphDto | string | Record<string, unknown> | null> {
+  ): Promise<ResourceDto[] | ResourceGraphDto | DeletedResourceDto[] | string | Record<string, unknown> | null> {
+    if (deleted) {
+      return this.listDeletedResources(params, storeLastWriteFilter, dataObjectTypes, transactionId, request);
+    }
     logger.info(
       `Received request to list resources for dataspace: ${params.dataspaceId}`
     );
@@ -1389,7 +1546,8 @@ export default class ResourcesReadAPI {
         extractToken(request),
         extractDataPartitionId(request),
         undefined,
-        transactionId
+        transactionId,
+        extractUserInfo(request)
       );
       logger.info("Session created successfully.");
       const wantGraph = edges || output !== undefined;
@@ -1519,7 +1677,7 @@ export default class ResourcesReadAPI {
   @ApiOkResponse(resourceResponse)
   @ApiOperation({
     deprecated: true,
-    summary: "Full relationship graph for a dataspace (deprecated)",
+    summary: "Deprecated → use GET …/resources/all?edges=true (full relationship graph)",
     description: `**Deprecated** - use \`GET /dataspaces/{id}/resources/all?edges=true\` instead, which returns the same nodes-and-edges graph. This route remains for M26 backward compatibility.\n\nBuild a complete relationship graph for all resources in a dataspace. Returns nodes and edges (relationships between objects).\n\n**Linked data**: Send \`Accept: text/turtle\` or \`Accept: application/ld+json\` to receive the graph as RDF.\n\n**depth**: 1 = direct relationships only, N = recursive traversal. Higher values may be slow for large dataspaces.`,
     servers: swaggerServers
   })
@@ -1538,6 +1696,7 @@ export default class ResourcesReadAPI {
     @Req() request?: express.Request,
     @Res({ passthrough: true }) response?: express.Response
   ): Promise<ResourceGraphDto | string | Record<string, unknown> | null> {
+    applyDeprecatedGraphRouteHeaders(request, response);
     logger.info(
       `Received request to graph resources for dataspace: ${params.dataspaceId}`
     );
@@ -1557,7 +1716,8 @@ export default class ResourcesReadAPI {
         extractToken(request),
         extractDataPartitionId(request),
         undefined,
-        transactionId
+        transactionId,
+        extractUserInfo(request)
       );
       logger.info("Session created successfully.");
       logger.info("Fetching resource graph...");
@@ -1634,8 +1794,9 @@ export default class ResourcesReadAPI {
   @ApiOkResponse(resourceResponse)
   @ApiOperation({
     summary: "Get the resources of a given type.",
-    description: `List all resources of a given type inside a dataspace.
-    Output can be paginated and filtered by content, last update time.`,
+    description: `List the resources (metadata only: URI, name, type, last write, link counts) of one data object type inside a dataspace, for example \`resqml20.obj_IjkGridRepresentation\` or \`witsml21.ChannelSet\`.
+
+Use it when you already know which type you need: it is the cheapest listing route because the store filters by type server side. Page with \`$skip\` / \`$top\`, narrow with \`$filter\` (content match) and \`storeLastWriteFilter\` (changed since), and set \`$count\` to get the total. To list every type at once use \`GET /dataspaces/{dataspaceId}/resources\`; to filter on object content or follow links use \`POST /dataspaces/{dataspaceId}/query/resources/find\`.`,
     servers: swaggerServers
   })
   public async ListResourcesByTypes(
@@ -1664,7 +1825,8 @@ export default class ResourcesReadAPI {
         extractToken(request),
         extractDataPartitionId(request),
         undefined,
-        transactionId
+        transactionId,
+        extractUserInfo(request)
       );
       logger.info("Session created successfully.");
       logger.info("Fetching resources by type...");
@@ -1694,102 +1856,6 @@ export default class ResourcesReadAPI {
     } catch (err) {
       logger.error(
         `Error occurred while listing resources by type for dataspace ${params.dataspaceId}: ${err}`
-      );
-      if (!transactionId) {
-        await c?.closeSession();
-      }
-      throw httpErrorFromEtpError(err);
-    }
-  }
-
-  /**
-   * RDF projection of a single data object (and its immediate relationships).
-   *
-   * @memberof ResourcesReadAPI
-   */
-  @Get(":dataspaceId/resources/:dataObjectType/:guid/rdf")
-  @ApiQuery(versionQueryParam)
-  @ApiQuery(depthQueryParam)
-  @ApiQuery(rdfFormatQueryParam)
-  @ApiQuery(transactionIdQueryParam)
-  @ApiProduces(
-    RDF_MIME_TURTLE,
-    RDF_MIME_JSONLD,
-    RDF_MIME_NTRIPLES,
-    EXPORT_MIME_CSV,
-    EXPORT_MIME_GRAPHML
-  )
-  @ApiOkResponse({ description: "RDF/graph projection of the data object" })
-  @ApiOperation({
-    summary: "RDF projection of a single data object",
-    description: `Returns the data object and its immediate relationships as linked data. Content-negotiated via the \`Accept\` header or the \`format\` query parameter (\`turtle\`, \`jsonld\`, \`ntriples\`, \`csv\`, \`graphml\`); defaults to Turtle.\n\n**depth**: 1 = the object and its direct neighbours (default), N = recursive traversal.`,
-    servers: swaggerServers
-  })
-  public async ObjectRdf(
-    @Param() params: FindInObjectParams,
-    @Query("version") version?: string,
-    @Query("depth", OptionalParseIntPipe) depth?: number,
-    @Query("format") format?: string,
-    @Query("transactionId") transactionId?: string,
-    @Req() request?: express.Request,
-    @Res({ passthrough: true }) response?: express.Response
-  ): Promise<string | Record<string, unknown> | null> {
-    logger.info(
-      `Received request for RDF projection of dataspace: ${params.dataspaceId}, type: ${params.dataObjectType}, guid: ${params.guid}`
-    );
-    const output = resolveGraphOutput(request?.headers.accept, format) ?? {
-      rdf: "turtle" as RdfFormat
-    };
-    const m = dataObjectTypeRegexp.exec(params.dataObjectType);
-    const uri = EtpUri.createObjectUri(
-      params.dataspaceId,
-      m?.groups?.domainFamily ?? "",
-      m?.groups?.domainVersion ?? "",
-      m?.groups?.dataType ?? "",
-      params.guid,
-      version
-    ).uri;
-    let c = undefined;
-    try {
-      logger.info("Creating session...");
-      c = await createSession(
-        extractToken(request),
-        extractDataPartitionId(request),
-        undefined,
-        transactionId
-      );
-      logger.info("Session created successfully.");
-      logger.info("Fetching object graph...");
-      const graph = await graphResources(
-        c,
-        {
-          uri,
-          depth: depth ?? 1,
-          dataObjectTypes: [],
-          navigableEdges: "Both" as const
-        },
-        { top: undefined, skip: undefined, filter: undefined },
-        "self",
-        false
-      );
-      logger.info("Object graph fetched successfully.");
-      if (!transactionId) {
-        logger.info("Closing session...");
-        await c.closeSession();
-        logger.info("Session closed successfully.");
-      }
-      c = undefined;
-      const graphDto = sendGraph(undefined, undefined, graph);
-      const total = [...graph.values()].length;
-      const { body, contentType } = serializeGraphOutput(graphDto, output);
-      response?.type(contentType);
-      if (applyGraphResponseHeaders(request, response, body, true, { total })) {
-        return null;
-      }
-      return body;
-    } catch (err) {
-      logger.error(
-        `Error occurred while building RDF projection for dataspace ${params.dataspaceId}: ${err}`
       );
       if (!transactionId) {
         await c?.closeSession();
@@ -1862,7 +1928,8 @@ export default class ResourcesReadAPI {
         extractToken(request),
         extractDataPartitionId(request),
         undefined,
-        transactionId
+        transactionId,
+        extractUserInfo(request)
       );
       logger.info("Session created successfully.");
       logger.info(edges ? "Fetching target graph..." : "Fetching targets...");
@@ -1954,7 +2021,7 @@ export default class ResourcesReadAPI {
   @ApiOkResponse(resourceResponse)
   @ApiOperation({
     deprecated: true,
-    summary: "Graph targets (with edges) (deprecated)",
+    summary: "Deprecated → use GET …/resources/{type}/{guid}/targets?edges=true",
     description: `**Deprecated** - use \`GET /dataspaces/{id}/resources/{type}/{guid}/targets?edges=true\` instead, which returns the same nodes-and-edges graph. This route remains for M26 backward compatibility.\n\nGraph of resources referenced by this object, including the relationship edges between them. Same traversal as List Targets but returns edge information.`,
     servers: swaggerServers
   })
@@ -1972,8 +2039,10 @@ export default class ResourcesReadAPI {
     includeSecondarySources?: boolean,
     @Query("countObjects", OptionalParseBoolPipe) countObjects = false,
     @Query("transactionId") transactionId?: string,
-    @Req() request?: express.Request
+    @Req() request?: express.Request,
+    @Res({ passthrough: true }) response?: express.Response
   ): Promise<ResourceGraphDto | null> {
+    applyDeprecatedGraphRouteHeaders(request, response);
     logger.info(
       `Received request to graph targets for dataspace: ${params.dataspaceId}, type: ${params.dataObjectType}, guid: ${params.guid}`
     );
@@ -1998,7 +2067,8 @@ export default class ResourcesReadAPI {
         extractToken(request),
         extractDataPartitionId(request),
         undefined,
-        transactionId
+        transactionId,
+        extractUserInfo(request)
       );
       logger.info("Session created successfully.");
       logger.info("Fetching target graph...");
@@ -2102,7 +2172,8 @@ export default class ResourcesReadAPI {
         extractToken(request),
         extractDataPartitionId(request),
         undefined,
-        transactionId
+        transactionId,
+        extractUserInfo(request)
       );
       logger.info("Session created successfully.");
       logger.info(edges ? "Fetching source graph..." : "Fetching sources...");
@@ -2191,7 +2262,7 @@ export default class ResourcesReadAPI {
   @ApiOkResponse(resourceResponse)
   @ApiOperation({
     deprecated: true,
-    summary: "Graph sources (with edges) (deprecated)",
+    summary: "Deprecated → use GET …/resources/{type}/{guid}/sources?edges=true",
     description: `**Deprecated** - use \`GET /dataspaces/{id}/resources/{type}/{guid}/sources?edges=true\` instead, which returns the same nodes-and-edges graph. This route remains for M26 backward compatibility.\n\nGraph of resources that reference this object, including the relationship edges. Same traversal as List Sources but returns edge information.`,
     servers: swaggerServers
   })
@@ -2209,8 +2280,10 @@ export default class ResourcesReadAPI {
     includeSecondaryTargets?: boolean,
     @Query("countObjects", OptionalParseBoolPipe) countObjects = false,
     @Query("transactionId") transactionId?: string,
-    @Req() request?: express.Request
+    @Req() request?: express.Request,
+    @Res({ passthrough: true }) response?: express.Response
   ): Promise<ResourceGraphDto | null> {
+    applyDeprecatedGraphRouteHeaders(request, response);
     logger.info(
       `Received request to graph sources for dataspace: ${params.dataspaceId}, type: ${params.dataObjectType}, guid: ${params.guid}`
     );
@@ -2236,7 +2309,8 @@ export default class ResourcesReadAPI {
         extractToken(request),
         extractDataPartitionId(request),
         undefined,
-        transactionId
+        transactionId,
+        extractUserInfo(request)
       );
       logger.info("Session created successfully.");
       logger.info("Fetching source graph...");
@@ -2275,41 +2349,14 @@ export default class ResourcesReadAPI {
     }
   }
 
-  /**
-   * List deleted resources in a dataspace.
-   * Uses Discovery Protocol 3 GetDeletedResources message.
-   */
-  @Get(":dataspaceId/deleted")
-  @ApiQuery(storeLastWriteFilterQueryParam)
-  @ApiQuery(dataObjectTypesQueryParam)
-  @ApiQuery(transactionIdQueryParam)
-  @ApiOkResponse({
-    description: "List of deleted resources with deletion timestamps",
-    schema: {
-      type: "array",
-      items: {
-        type: "object",
-        properties: {
-          uri: { type: "string" },
-          deletedTime: { type: "string", format: "date-time" },
-          customData: { type: "object" }
-        }
-      }
-    }
-  })
-  @ApiOperation({
-    summary: "List deleted resources in a dataspace",
-    description: `Returns resources that have been deleted from a dataspace with deletion timestamps. Useful for cache invalidation and synchronization with external systems (e.g., OSDU catalog).\n\n**Note**: Deleted resource tracking depends on the ETP server version - not all servers track deletions.`,
-    servers: swaggerServers
-  })
-  public async ListDeletedResources(
-    @Param() params: FindInDataSpaceParams,
-    @Query("storeLastWriteFilter", OptionalParseDatePipe)
+  /** Tombstones of a dataspace (`GET …/resources/all?deleted=true`), ETP Discovery `GetDeletedResources`. */
+  private async listDeletedResources(
+    params: FindInDataSpaceParams,
     storeLastWriteFilter?: Date,
-    @Query("dataObjectTypes") dataObjectTypes?: string,
-    @Query("transactionId") transactionId?: string,
-    @Req() request?: express.Request
-  ) {
+    dataObjectTypes?: string,
+    transactionId?: string,
+    request?: express.Request
+  ): Promise<DeletedResourceDto[]> {
     logger.info(
       `Received request to list deleted resources for dataspace: ${params.dataspaceId}`
     );
@@ -2319,7 +2366,8 @@ export default class ResourcesReadAPI {
         extractToken(request),
         extractDataPartitionId(request),
         undefined,
-        transactionId
+        transactionId,
+        extractUserInfo(request)
       );
 
       const dataspaceUri = EtpUri.createDataSpaceUri(params.dataspaceId).uri;

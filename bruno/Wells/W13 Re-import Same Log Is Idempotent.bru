@@ -1,0 +1,41 @@
+meta {
+  name: W13 Re-import Same Log Is Idempotent
+  type: http
+  seq: 13
+}
+
+put {
+  url: {{host}}/dataspaces/{{wellsDataspaceId}}/import/logs
+  body: json
+  auth: none
+}
+
+headers {
+  data-partition-id: {{data-partition-id}}
+  Authorization: Bearer {{access_token}}
+}
+
+body:json {
+  {
+    "id": "osdu:work-product-component--WellLog:SYNTH-LOG-X"
+  }
+}
+
+docs {
+  T-W2.1 (UC-W2). Importing SYNTH-LOG-X again yields the same uuids and object
+  count; W16 then proves nothing was duplicated in the store.
+}
+
+tests {
+  test("status is 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+
+  test("same identity on re-import", function () {
+    const b = res.getBody();
+    expect(b.channelSetUuid).to.equal("9629c69f-47f0-533d-941e-93728dabf5de");
+    expect(b.wellboreUuid).to.equal("66d11b1c-baae-5369-ab19-c8c78ce327b2");
+    expect(b.wellUuid).to.equal("d28bbf79-bd17-596a-a7ad-cf42e176435f");
+    expect(b.source.version).to.equal(2);
+  });
+}

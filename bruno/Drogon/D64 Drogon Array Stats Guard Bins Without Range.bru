@@ -1,0 +1,46 @@
+meta {
+  name: D64 Drogon Array Stats Guard Bins Without Range
+  type: http
+  seq: 64
+}
+
+post {
+  url: {{host}}/query/arrays
+  body: json
+  auth: none
+}
+
+headers {
+  data-partition-id: {{data-partition-id}}
+  Authorization: Bearer {{access_token}}
+}
+
+body:json {
+  {
+    "dataspaceId": "{{drogonDataspaceIdRaw}}",
+    "op": "stats",
+    "target": {
+      "dataObjectType": "{{drogonPropType}}",
+      "guid": "{{drogonStatGuid}}",
+      "pathInResource": "/RESQML/{{drogonStatGuid}}/values_patch0"
+    },
+    "bins": 10
+  }
+}
+
+docs {
+  Array-compute coverage (24/31). Guard: bins without a [rangeLo, rangeHi] domain is rejected client-side
+      (400) - a histogram needs a domain, the store must never guess one.
+}
+
+tests {
+  test("status is 400", function () {
+        expect(res.getStatus()).to.equal(400);
+      });
+
+      test("error message names the violated rule", function () {
+        const b = res.getBody();
+        const msg = String((b && (b.description || b.message)) || "");
+        expect(msg.toLowerCase()).to.include('bins');
+      });
+}

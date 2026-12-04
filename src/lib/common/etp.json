@@ -1440,6 +1440,7 @@
         "RESERVED_23",
         "Dataspace",
         "SupportedTypes",
+        "StoreOSDU",
         "DataspaceOSDU"
       ],
       "fullName": "Energistics.Etp.v12.Datatypes.Protocol",
@@ -3260,6 +3261,57 @@
       ],
       "fullName": "Energistics.Etp.v12.Datatypes.Object.Dataspace",
       "depends": ["Energistics.Etp.v12.Datatypes.DataValue"]
+    },
+    {
+      "type": "record",
+      "namespace": "Energistics.Etp.v12.Datatypes.Object",
+      "name": "RemoteServer",
+      "fields": [
+        {
+          "name": "sourcePartition",
+          "type": "string"
+        },
+        {
+          "name": "sourceJwt",
+          "type": "string"
+        },
+        {
+          "name": "sourceDataspacePath",
+          "type": "string"
+        },
+        {
+          "name": "sourceServer",
+          "type": "string"
+        }
+      ],
+      "fullName": "Energistics.Etp.v12.Datatypes.Object.RemoteServer",
+      "depends": []
+    },
+    {
+      "type": "record",
+      "namespace": "Energistics.Etp.v12.Datatypes.Object",
+      "name": "TableData",
+      "fields": [
+        {
+          "name": "copyStatus",
+          "type": "int"
+        },
+        {
+          "name": "tableStatus",
+          "type": "int"
+        },
+        {
+          "name": "tableName",
+          "type": "string"
+        },
+        {
+          "name": "tableData",
+          "type": "bytes",
+          "default": ""
+        }
+      ],
+      "fullName": "Energistics.Etp.v12.Datatypes.Object.TableData",
+      "depends": []
     },
     {
       "type": "record",
@@ -5418,7 +5470,56 @@
       "fullName": "Energistics.Etp.v12.PrivateProtocols.WitsmlSoap.WMLS_UpdateInStoreResponse",
       "depends": []
     },
-
+    {
+      "type": "record",
+      "namespace": "Energistics.Etp.v12.Protocol.StoreOSDU",
+      "name": "CopyDataObjectsByValue",
+      "protocol": "2404",
+      "messageType": "1",
+      "senderRole": "customer",
+      "protocolRoles": "store,customer",
+      "multipartFlag": false,
+      "fields": [
+        {
+          "name": "uri",
+          "type": "string"
+        },
+        {
+          "name": "sourcesDepth",
+          "type": "int"
+        },
+        {
+          "name": "dataObjectTypes",
+          "type": {
+            "type": "array",
+            "items": "string"
+          }
+        }
+      ],
+      "fullName": "Energistics.Etp.v12.Protocol.StoreOSDU.CopyDataObjectsByValue",
+      "depends": []
+    },
+    {
+      "type": "record",
+      "namespace": "Energistics.Etp.v12.Protocol.StoreOSDU",
+      "name": "CopyDataObjectsByValueResponse",
+      "protocol": "2404",
+      "messageType": "2",
+      "senderRole": "store",
+      "protocolRoles": "store,customer",
+      "multipartFlag": true,
+      "fields": [
+        {
+          "name": "copiedDataObjects",
+          "type": {
+            "type": "array",
+            "items": "string"
+          }
+        }
+      ],
+      "fullName": "Energistics.Etp.v12.Protocol.StoreOSDU.CopyDataObjectsByValueResponse",
+      "depends": []
+    },
     {
       "type": "record",
       "namespace": "Energistics.Etp.v12.Protocol.DataspaceOSDU",
@@ -5598,6 +5699,61 @@
       ],
       "fullName": "Energistics.Etp.v12.Protocol.DataspaceOSDU.CopyToDataspaceResponse",
       "depends": []
+    },
+    {
+      "type": "record",
+      "namespace": "Energistics.Etp.v12.Protocol.DataspaceOSDU",
+      "name": "CopyDataspaceFromRemote",
+      "protocol": "2424",
+      "messageType": "9",
+      "senderRole": "customer",
+      "protocolRoles": "store,customer",
+      "multipartFlag": false,
+      "fields": [
+        {
+          "name": "action",
+          "type": "string"
+        },
+        {
+          "name": "dataspacePath",
+          "type": "string"
+        },
+        {
+          "name": "sourceServer",
+          "type": "Energistics.Etp.v12.Datatypes.Object.RemoteServer"
+        },
+        {
+          "name": "extraData",
+          "type": {
+            "type": "map",
+            "values": "string"
+          }
+        }
+      ],
+      "fullName": "Energistics.Etp.v12.Protocol.DataspaceOSDU.CopyDataspaceFromRemote",
+      "depends": ["Energistics.Etp.v12.Datatypes.Object.RemoteServer"]
+    },
+    {
+      "type": "record",
+      "namespace": "Energistics.Etp.v12.Protocol.DataspaceOSDU",
+      "name": "CopyDataspaceFromRemoteResponse",
+      "protocol": "2424",
+      "messageType": "10",
+      "senderRole": "store",
+      "protocolRoles": "store,customer",
+      "multipartFlag": true,
+      "fields": [
+        {
+          "name": "tableData",
+          "type": {
+            "type": "array",
+            "items": "Energistics.Etp.v12.Datatypes.Object.TableData"
+          },
+          "default": []
+        }
+      ],
+      "fullName": "Energistics.Etp.v12.Protocol.DataspaceOSDU.CopyDataspaceFromRemoteResponse",
+      "depends": ["Energistics.Etp.v12.Datatypes.Object.TableData"]
     }
   ]
 }

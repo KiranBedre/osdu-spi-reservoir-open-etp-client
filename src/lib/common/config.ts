@@ -40,6 +40,93 @@ export const etpServerHost = process.env.RDMS_ETP_HOST as string;
 export const etpServerPort = process.env.RDMS_ETP_PORT as string;
 export const etpServerPath = (process.env.RDMS_ETP_PATH as string) || "";
 export const etpServerUrl = `${etpServerProtocol}://${etpServerHost}:${etpServerPort}${etpServerPath}/`;
+
+/**
+ * Dedicated compute-server endpoint. An open-etp-server started with
+ * RDMS_SERVER_ROLE=compute advertises/serves only the read-only DataArray
+ * surface (Core + DataArray; writes are rejected), so it can be scaled
+ * independently of the write/store tier. Read-only array-compute requests
+ * (stats / reduce / where / where-multi) are routed here when
+ * RDMS_ETP_COMPUTE_HOST and/or RDMS_ETP_COMPUTE_PORT are configured; otherwise
+ * the compute URL collapses to the normal store URL so single-server
+ * deployments are unaffected. The protocol/TLS/path are shared with the store
+ * endpoint; only host and port can differ.
+ */
+export const etpComputeHost =
+  (process.env.RDMS_ETP_COMPUTE_HOST as string) || etpServerHost;
+export const etpComputePort =
+  (process.env.RDMS_ETP_COMPUTE_PORT as string) || etpServerPort;
+export const etpComputeUrl = `${etpServerProtocol}://${etpComputeHost}:${etpComputePort}${etpServerPath}/`;
+/** True when a distinct compute endpoint is configured. */
+export const computeRoutingEnabled = etpComputeUrl !== etpServerUrl;
+
+/**
+ * URL under which *other* open-etp-servers reach this gateway's store. Used as
+ * `RemoteServer.sourceServer` when a remote store is asked to pull a dataspace
+ * from here (`POST /dataspaces/{id}/clone` with `Remote.Direction = "to"`).
+ * Defaults to the store URL the gateway itself uses; override with
+ * `RDMS_ETP_PEER_URL` when the store is only reachable from peers through a
+ * different host name (container network, ingress, ...).
+ */
+export const etpPeerUrl =
+  (process.env.RDMS_ETP_PEER_URL as string) || etpServerUrl;
+
+/** A named remote open-etp-server a dataspace can be copied to or from. */
+export interface RemoteStore {
+  /** Name of the entry in `RDMS_REMOTE_TARGETS`. */
+  name: string;
+  /** URL the gateway uses to open an ETP session on the remote store. */
+  url: string;
+  /** URL the *local* store uses to reach the remote store (defaults to `url`). */
+  storeUrl: string;
+  /** data-partition-id to use on the remote store (defaults to the caller's). */
+  partition?: string;
+}
+
+const parseRemoteTargets = (raw: string | undefined): Map<string, RemoteStore> => {
+  const targets = new Map<string, RemoteStore>();
+  if (!raw || !raw.trim()) {
+    return targets;
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (err) {
+    throw new Error(`RDMS_REMOTE_TARGETS is not valid JSON: ${(err as Error).message}`);
+  }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+    throw new Error("RDMS_REMOTE_TARGETS must be a JSON object {name: {url, storeUrl?, partition?}}");
+  }
+  for (const [name, value] of Object.entries(parsed as Record<string, unknown>)) {
+    const entry = value as Partial<RemoteStore> | null;
+    const url = entry && typeof entry.url === "string" ? entry.url.trim() : "";
+    if (!/^wss?:\/\/\S+$/.test(url)) {
+      throw new Error(`RDMS_REMOTE_TARGETS.${name}.url must be a ws:// or wss:// URL`);
+    }
+    const storeUrl =
+      entry && typeof entry.storeUrl === "string" && entry.storeUrl.trim()
+        ? entry.storeUrl.trim()
+        : url;
+    const partition =
+      entry && typeof entry.partition === "string" && entry.partition.trim()
+        ? entry.partition.trim()
+        : undefined;
+    targets.set(name, { name, url, storeUrl, partition });
+  }
+  return targets;
+};
+
+/**
+ * Remote stores a dataspace may be cloned to / from, keyed by name. Configured
+ * with `RDMS_REMOTE_TARGETS`, a JSON object such as
+ * `{"backup":{"url":"wss://backup.example.com/etp","partition":"opendes"}}`.
+ * Credentials are never configured here: the caller's own bearer token is
+ * forwarded, so the same identity must be valid on both stores.
+ */
+export const remoteTargets: ReadonlyMap<string, RemoteStore> = parseRemoteTargets(
+  process.env.RDMS_REMOTE_TARGETS
+);
+
 export const etpJwt = (process.env.RDMS_JWT_SECRET as string) || undefined;
 
 /**
@@ -74,12 +161,28 @@ export const restApiPort = parseInt(process.env.RDMS_REST_PORT as string);
 export const openApiPort =
   parseInt(process.env.OPEN_API_PORT as string) || restApiPort;
 
+/**
+ * Maximum accepted request body size for the REST API (Express body-parser
+ * `limit`). Large corner-point grids and JSON-encoded arrays serialise to
+ * hundreds of MB, so the default is generous; override with `RDMS_REST_BODY_LIMIT`
+ * (any bytes/`kb`/`mb` string, e.g. "512mb").
+ */
+export const restApiBodyLimit =
+  (process.env.RDMS_REST_BODY_LIMIT as string) || "256mb";
+
 export const osduUrl = (process.env.RDMS_OSDU_URL as string) || restApiMainUrl;
+
+/**
+ * Path of the OSDU Wellbore DDMS API on the OSDU host (`osduUrl`), used by
+ * `PUT /dataspaces/{id}/import/logs`. Override with `RDMS_WDMS_PATH`.
+ */
+export const wdmsPath =
+  (process.env.RDMS_WDMS_PATH as string) || "/api/os-wellbore-ddms/ddms/v3";
 
 /**
  * Default OSDU governance (ACL + legal) stamped onto a dataspace's ETP
  * CustomData **only when the gateway auto-creates a new dataspace** (e.g. via
- * `POST /dataspaces/{id}/epc/upload`). Existing dataspaces keep their own
+ * `PUT /dataspaces/{id}/epc`). Existing dataspaces keep their own
  * governance untouched. Each is an optional comma-separated env var; when unset
  * the corresponding CustomData key is simply omitted.
  *
@@ -98,3 +201,11 @@ export const defaultDataspaceLegalTags = parseCsvEnv(process.env.RDMS_DEFAULT_LE
 export const defaultDataspaceDataCountries = parseCsvEnv(
   process.env.RDMS_DEFAULT_DATA_COUNTRIES
 );
+
+/**
+ * ETP protocol names (Energistics.Etp.v12.Datatypes.Protocol keys) the store
+ * under test must negotiate; kept next to RDMS_ETP_IMAGE in config.default.env
+ * and consumed by the integration gate (TestProtocolsIntegration). Unset means
+ * "no expectation" (the gate then only requires the core P3/P4/P9 set).
+ */
+export const etpRequiredProtocols = parseCsvEnv(process.env.RDMS_ETP_PROTOCOLS);

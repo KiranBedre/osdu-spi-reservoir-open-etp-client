@@ -1,0 +1,37 @@
+meta {
+  name: A13 Read Back Nulls As NaN
+  type: http
+  seq: 13
+}
+
+get {
+  url: {{host}}/dataspaces/{{testDataspaceId}}/resources/eml20.obj_EpcExternalPartReference/{{ext_guid}}/arrays/{{nan_array_path_encoded}}?format=base64
+  body: none
+  auth: none
+}
+
+params:query {
+  format: base64
+}
+
+headers {
+  data-partition-id: {{data-partition-id}}
+  Authorization: Bearer {{access_token}}
+}
+
+tests {
+  test("status is 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+
+  test("JSON null was stored as IEEE 754 NaN between 1.5 and 2.5", function () {
+    const body = res.getBody();
+    expect(body.data.dimensions.map(Number)).to.deep.equal([3]);
+    expect(body.data.data).to.be.a("string");
+    const buf = Buffer.from(body.data.data, "base64");
+    expect(buf.length, "3 doubles").to.equal(3 * 8);
+    expect(buf.readDoubleLE(0)).to.equal(1.5);
+    expect(Number.isNaN(buf.readDoubleLE(8)), "middle element is NaN").to.equal(true);
+    expect(buf.readDoubleLE(16)).to.equal(2.5);
+  });
+}

@@ -282,7 +282,7 @@ def upload_epc(**context: Any) -> dict:
     if cfg["h5"]:
         h5_path, h5_tmp = _resolve_file(cfg["h5"])
 
-    url = f"{cfg['rddms_url']}/dataspaces/{cfg['dataspace']}/epc/upload"
+    url = f"{cfg['rddms_url']}/dataspaces/{cfg['dataspace']}/epc"
     files = []
     fhs = []
     try:
@@ -293,7 +293,7 @@ def upload_epc(**context: Any) -> dict:
             fh = open(h5_path, "rb")
             fhs.append(fh)
             files.append(("h5", (os.path.basename(h5_path), fh, "application/octet-stream")))
-        resp = requests.post(
+        resp = requests.put(
             url, headers=_headers(cfg, json_body=False), files=files,
             timeout=max(HTTP_TIMEOUT_S, 600),
         )
@@ -386,7 +386,7 @@ def build_manifest(**context: Any) -> dict:
         job_id = job["jobId"]
         logger.info("Manifest build job %s started; polling...", job_id)
         deadline = time.time() + MANIFEST_POLL_TIMEOUT_S
-        job_url = f"{cfg['rddms_url']}/manifests/jobs/{job_id}"
+        job_url = f"{cfg['rddms_url']}/jobs/{job_id}"
         while True:
             if time.time() > deadline:
                 raise AirflowFailException(f"manifest job {job_id} timed out")
@@ -395,11 +395,11 @@ def build_manifest(**context: Any) -> dict:
             jr.raise_for_status()
             jdoc = jr.json()
             status = jdoc.get("status")
-            if status == "completed":
-                manifest = jdoc.get("manifest")
+            if status == "succeeded":
+                manifest = (jdoc.get("result") or {}).get("manifest")
                 break
-            if status == "failed":
-                raise AirflowFailException(f"manifest job failed: {jdoc.get('error')}")
+            if status in ("failed", "canceled"):
+                raise AirflowFailException(f"manifest job {status}: {jdoc.get('error')}")
             logger.info("manifest job %s: %s", job_id, status)
     else:
         manifest = resp.json()

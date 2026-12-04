@@ -1,0 +1,47 @@
+meta {
+  name: List Dataspaces Scoped
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{host}}/dataspaces?dataspace={{seededDataspaceIdRaw}},{{testDataspaceIdRaw}},test/does-not-exist-{{$timestamp}}
+  body: none
+  auth: none
+}
+
+headers {
+  data-partition-id: {{data-partition-id}}
+  Authorization: Bearer {{access_token}}
+}
+
+docs {
+  Route coverage: GET /dataspaces?dataspace=a,b (issue #276). The `dataspace`
+  CSV scopes the lookup to the given ids: the gateway resolves them with
+  DataspaceOSDU.GetDataspaceInfo so the store authorizes just those dataspaces
+  instead of every dataspace of the tenant. Unknown ids are silently omitted
+  (same visibility rule as the full listing); malformed ids are a 400.
+}
+
+tests {
+  test("status is 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+
+  test("returns exactly the requested, existing dataspaces", function () {
+    const body = res.getBody();
+    expect(body).to.be.an("array");
+    const paths = body.map(function (d) { return d.path; }).sort();
+    expect(paths).to.deep.equal(
+      [bru.getEnvVar("seededDataspaceIdRaw"), bru.getEnvVar("testDataspaceIdRaw")].sort()
+    );
+  });
+
+  test("entries carry the same shape as the full listing", function () {
+    const d = res.getBody()[0];
+    expect(d).to.have.property("uri");
+    expect(d).to.have.property("path");
+    expect(d).to.have.property("storeLastWrite");
+    expect(d).to.have.property("customData");
+  });
+}

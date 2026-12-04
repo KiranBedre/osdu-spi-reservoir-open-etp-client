@@ -100,8 +100,10 @@ export const MasterDataWellboreManifest = async (
         ) as { Uuid: string; Citation?: { Title?: string }; ExtraMetadata?: any; ExtensionNameValue?: any } | undefined;
 
         if (feature) {
-            // 2. Create master-data--Well from the WellboreFeature
-            const wellMasterData = await MasterDataWellManifest(uri, feature, context);
+            // 2. Create master-data--Well from the WellboreFeature; its
+            // DDMSDatasets must point at the feature, not at this interpretation
+            const featureUri = ResqmlWorkProductComponent.dorToUri(uri, xml.InterpretedFeature);
+            const wellMasterData = await MasterDataWellManifest(featureUri, feature, context);
             if (wellMasterData !== undefined && wellMasterData.id) {
                 context.created.set(wellMasterData.id, wellMasterData);
                 wellSrn = wellMasterData.id + ":";

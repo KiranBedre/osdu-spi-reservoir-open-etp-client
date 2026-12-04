@@ -62,10 +62,10 @@ import {
 } from "../ControllerUtils";
 
 import { datePattern } from "./Resource.controller";
+import { computeJobQueue } from "../compute-jobs.module/ComputeJobQueue";
 
 import { decode } from "jsonwebtoken";
 import express from "express";
-import { randomUUID } from "crypto";
 import {
   IsArray,
   IsString,
@@ -95,45 +95,34 @@ import {
 } from "../../jsonTypes/Manifest";
 import { JwtPayload } from "jsonwebtoken";
 import { bigIntToString } from "../../mlTypes/XmlJsonUtil";
-import logging from "../../common/Logging";
+import logging, { sanitizeErrorForLog } from "../../common/Logging";
 
 const logger = logging.getLogger("EtpClient");
 
+const emailPattern =
+  /^[a-zA-Z0-9_+&*-]+(?:\.[a-zA-Z0-9_+&*-]+)*@(?:[a-zA-Z0-9-]+\.)+[a-zA-Z]{2,7}$/;
+
+const partitionId = process.env.DATA_PARTITION_ID ?? "data-partition-id";
+
 /**
- * In-memory registry for asynchronous manifest builds.
- *
- * Large dataspaces (e.g. demo/Volve) can take longer than the ~60s edge/load
- * balancer timeout that fronts the platform ingress, so the synchronous
- * `POST /manifests/build` connection is cut before the build returns. The async
- * variant returns 202 immediately with a `jobId`, runs the build in-process
- * (no HTTP timeout applies once the response has been sent), and exposes the
- * result/diagnostics/error through `GET /manifests/jobs/{jobId}`.
- *
- * NOTE: the registry is per-process. When the gateway runs multiple replicas,
- * a status poll must reach the same replica that accepted the build (sticky
- * routing) or it will 404. This DDMS is single-replica on the current
- * deployments; a shared store would be required to relax that.
+ * Asynchronous manifest builds (`POST /manifests/build` with `async: true`)
+ * run as `manifest-build` jobs on the gateway's shared job queue and are
+ * polled on `GET /jobs/{id}`.
+ * The queue is per-replica, so the poller must reach the same replica that
+ * owns the job (sticky routing) or it will 404. This DDMS is single-replica on
+ * the current deployments; a shared store would be required to relax that.
  */
-interface ManifestBuildJob {
-  jobId: string;
-  status: "running" | "completed" | "failed";
-  createdAt: number;
-  finishedAt?: number;
+export const MANIFEST_BUILD_JOB_TYPE = "manifest-build";
+
+/** `result` of a succeeded manifest-build job. */
+interface ManifestBuildJobResult {
+  manifest: unknown;
+  diagnostics?: unknown;
   partition: string;
   requestedBy?: string;
   uris?: string[];
-  durationMs?: number;
-  result?: unknown;
-  diagnostics?: unknown;
-  error?: string;
+  durationMs: number;
 }
-
-const MANIFEST_JOBS = new Map<string, ManifestBuildJob>();
-// Retain completed jobs for 30 minutes so a client has time to poll + download.
-const MANIFEST_JOB_TTL_MS = 30 * 60 * 1000;
-// Hard cap on retained jobs (each may hold a multi-MB manifest) - evict oldest
-// finished jobs beyond this to bound memory.
-const MANIFEST_JOB_MAX = 50;
 
 // Auto-async threshold: unless a caller sets `async:true`, a build whose
 // filtered input-resource count reaches this many resources is run
@@ -163,30 +152,6 @@ function resolveExcludePatterns(body: ManifestInputDto): string[] | undefined {
   const propertyFilter: PropertyFilter = body.propertyFilter ?? "canonical";
   return propertyFilter === "all" ? undefined : DEFAULT_INGEST_EXCLUDE_PATTERNS;
 }
-
-/** Drop TTL-expired jobs and enforce the size cap (oldest finished first). */
-function evictManifestJobs(): void {
-  const now = Date.now();
-  for (const [id, j] of MANIFEST_JOBS) {
-    if (j.finishedAt !== undefined && now - j.finishedAt > MANIFEST_JOB_TTL_MS) {
-      MANIFEST_JOBS.delete(id);
-    }
-  }
-  if (MANIFEST_JOBS.size > MANIFEST_JOB_MAX) {
-    const finished = Array.from(MANIFEST_JOBS.values())
-      .filter(j => j.finishedAt !== undefined)
-      .sort((a, b) => (a.finishedAt ?? 0) - (b.finishedAt ?? 0));
-    for (const j of finished) {
-      if (MANIFEST_JOBS.size <= MANIFEST_JOB_MAX) break;
-      MANIFEST_JOBS.delete(j.jobId);
-    }
-  }
-}
-
-const emailPattern =
-  /^[a-zA-Z0-9_+&*-]+(?:\.[a-zA-Z0-9_+&*-]+)*@(?:[a-zA-Z0-9-]+\.)+[a-zA-Z]{2,7}$/;
-
-const partitionId = process.env.DATA_PARTITION_ID ?? "data-partition-id";
 
 class Contact implements IContact {
   EmailAddress?: string;
@@ -218,7 +183,7 @@ export class ContactDto implements IContact {
     maxLength: 2048,
     description:
       "Contact email address. Property may be left empty where it is inappropriate to provide personally identifiable information.",
-    example: "user@mycompany.com",
+    example: "alfred.wegener@senecaoil.example",
     pattern: patternString(emailPattern)
   })
   EmailAddress?: string;
@@ -278,7 +243,7 @@ export class ContactDto implements IContact {
     type: String,
     maxLength: 2048,
     description: "Reference to the company the contact is associated with.",
-    example: `${partitionId}:master-data--Organisation:MyCompany:`,
+    example: `${partitionId}:master-data--Organisation:SenecaOil:`,
     pattern: patternString(
       /^[\\w\\-\\.]+:master-data\\-\\-Organisation:[\\w\\-\\.\\:\\%]+:[0-9]*$/
     )
@@ -291,7 +256,7 @@ export class ContactDto implements IContact {
     maxLength: 2048,
     description:
       "Name of the individual contact. Property may be left empty where it is inappropriate to provide personally identifiable information.",
-    example: "Evergreen",
+    example: "Alfred Wegener",
     pattern: patternString(/^[a-zA-Z ]*$/)
   })
   Name?: string;
@@ -410,8 +375,8 @@ export class ManifestInputDto {
     maxLength: 2048,
     description: `Uris of resources or dataspaces to generate a manifest for.`,
     example: [
-      "eml:///dataspace('demo/Volve')/resqml20.obj_TriangulatedSetRepresentation(a3f31b20-c93a-4682-8f6c-71be087202a4)",
-      "eml:///dataspace('demo/Volve')/resqml20.obj_ContinuousProperty(1615d8d2-2a2d-482c-885e-14225b89e90c)"
+      "eml:///dataspace('demo/drogon')/resqml20.obj_TriangulatedSetRepresentation(a3f31b20-c93a-4682-8f6c-71be087202a4)",
+      "eml:///dataspace('demo/drogon')/resqml20.obj_ContinuousProperty(1615d8d2-2a2d-482c-885e-14225b89e90c)"
     ]
   })
   @IsArray()
@@ -485,6 +450,26 @@ export class ManifestInputDto {
   createMissingReferences?: boolean = true;
 
   @ApiPropertyOptional({
+    name: "followReferences",
+    description: `When true, each explicitly-listed object in 'uris' is expanded to its full transitive dependency closure (interpretations, features, CRS, property kinds, supporting representations, …) and every referenced object is emitted as a first-class record - not merely resolved internally. The pulled-in references still honour typePatterns/propertyFilter/excludePatterns (CRS is always kept); the objects you listed are never filtered out. Has no effect when 'uris' points at whole dataspaces (those already enumerate everything). Combine with excludePatterns (e.g. ["wells"]) to include a selection plus its closure while dropping unwanted kinds.`,
+    type: Boolean,
+    example: true
+  })
+  @IsOptional()
+  @IsBoolean()
+  followReferences?: boolean = false;
+
+  @ApiPropertyOptional({
+    name: "schemaCompat",
+    description: `Opt-in (default OFF, M26 behaviour). Controls the schema-compatibility pass that resolves each record's kind against the target OSDU schema service and remaps/normalizes it to a registered kind (maximizes ingestibility). Omit or set \`false\` (default) to SKIP it for a faster M26-style build - every record keeps its original kind, which the target OSDU may not have registered, so ingestion could reject them. Set \`true\` to RUN the pass; when forced on it is still auto-skipped for very large datasets (assembled record count over \`MANIFEST_SCHEMA_COMPAT_MAX_RECORDS\`, default 500) because the per-kind schema-service round-trips can push the build past the ~60s edge/load-balancer timeout that fronts the platform ingress.`,
+    type: Boolean,
+    example: false
+  })
+  @IsOptional()
+  @IsBoolean()
+  schemaCompat?: boolean;
+
+  @ApiPropertyOptional({
     name: "tags",
     description: `OSDU tags information to apply.`,
     type: Object,
@@ -514,23 +499,13 @@ export class ManifestInputDto {
 
   @ApiPropertyOptional({
     name: "async",
-    description: `Controls synchronous vs asynchronous build. When \`true\`, the request returns \`202 Accepted\` with a \`jobId\` immediately and the build continues in-process, so it is not bound by the ~60s edge/load-balancer request timeout that fronts the platform ingress; poll \`GET /manifests/jobs/{jobId}\` for status and, once \`completed\`, the manifest + build diagnostics. When OMITTED or \`false\` (default), the mode is chosen automatically: a cheap pre-count of filtered input resources selects async for large dataspaces (>= ${MANIFEST_ASYNC_AUTO_MIN_RESOURCES} resources, e.g. Volve) so they never hit the timeout, and returns the manifest synchronously in the response body for smaller ones (e.g. Dani). There is no "force synchronous" mode: forcing sync on a large dataspace would only guarantee a timeout, so \`false\` behaves the same as omitted. Use \`true\` when you always want a job handle regardless of size.`,
+    description: `Controls synchronous vs asynchronous build. When \`true\`, the request returns \`202 Accepted\` with a \`jobId\` immediately and the build continues in-process, so it is not bound by the ~60s edge/load-balancer request timeout that fronts the platform ingress; poll \`GET /jobs/{id}\` for status and, once \`succeeded\`, read \`result.manifest\` and \`result.diagnostics\`. When OMITTED or \`false\` (default), the mode is chosen automatically: a cheap pre-count of filtered input resources selects async for large dataspaces (>= ${MANIFEST_ASYNC_AUTO_MIN_RESOURCES} resources, e.g. Volve) so they never hit the timeout, and returns the manifest synchronously in the response body for smaller ones (e.g. Dani). There is no "force synchronous" mode: forcing sync on a large dataspace would only guarantee a timeout, so \`false\` behaves the same as omitted. Use \`true\` when you always want a job handle regardless of size.`,
     type: Boolean,
     example: false
   })
   @IsOptional()
   @IsBoolean()
   async?: boolean;
-
-  @ApiPropertyOptional({
-    name: "schemaCompat",
-    description: `Opt-in (default OFF, M26 behaviour). Controls the schema-compatibility pass that resolves each record's kind against the target OSDU schema service and remaps/normalizes it to a registered kind (maximizes ingestibility). Omit or set \`false\` (default) to SKIP it for a faster M26-style build — every record keeps its original kind, which the target OSDU may not have registered, so ingestion could reject them. Set \`true\` to RUN the pass; when forced on it is still auto-skipped for very large datasets (assembled record count over \`MANIFEST_SCHEMA_COMPAT_MAX_RECORDS\`, default 500) because the per-kind schema-service round-trips can push the build past the ~60s edge/load-balancer timeout that fronts the platform ingress.`,
-    type: Boolean,
-    example: false
-  })
-  @IsOptional()
-  @IsBoolean()
-  schemaCompat?: boolean;
 }
 
 /**
@@ -616,7 +591,7 @@ export class ManifestDto {
     type: "string"
   }
 })
-@ApiTags("Manifest")
+@ApiTags("Resources")
 @ApiUnauthorizedResponse(errorMessageSchema("Unauthorized", 401))
 @ApiForbiddenResponse(errorMessageSchema("Forbidden", 403))
 @ApiNotFoundResponse(errorMessageSchema("Not found", 404))
@@ -635,7 +610,7 @@ export default class ObjectsManifestAPI {
     summary: "Build OSDU manifest from ETP resources",
     description: `Generate an OSDU-compatible manifest from ETP dataspace resources. Converts RESQML, WITSML, PRODML, and EML objects to OSDU record format.
 
-**Supported source domains**: RESQML 2.0.1 & 2.2, PRODML 2.3, WITSML 2.1, EML 2.3. Use \`GET /health/converters\` to list all registered mappings.
+**Supported source domains**: RESQML 2.0.1 & 2.2, PRODML 2.3, WITSML 2.1, EML 2.3. Use \`GET /info?include=converters\` to list all registered mappings.
 
 **Type filtering**: By DEFAULT a curated discovery set is emitted (M26 behaviour): top-level types (features, interpretations, representations, stratigraphic columns, collections, WITSML 2.1) with only canonical (standard-named) properties and CRS always included. Two independent controls override this:
 - \`typePatterns\`: restrict/expand NON-property types. Pass \`["*"]\` to include EVERY type.
@@ -650,6 +625,7 @@ To reproduce the M27 "everything" build, pass \`typePatterns: ["*"]\` and \`prop
 - Uses \`OSDU_MILESTONE\` env var (default M27) for OSDU schema versions
 - GridConnectionSet records report \`HasTransmissibilityMultipliers\` when attached transmissibility properties are found
 - WellLog records populate TopMeasuredDepth/BottomMeasuredDepth from frame index arrays
+- GenericProperty records populate \`RealizationIndices\` from the RESQML realisation-index join key: the scalar \`RealizationIndex\` (2.0.1 / 2.2) unioned with any inline \`RealizationIndices\` integer array (constant / range / lattice, resqml20 or eml23). HDF5-backed or multi-dimensional index arrays are left unresolved (and logged) rather than emitted as malformed values
 
 **createMissingReferences**: When true, creates placeholder records for unresolved data object references (DORs). When false, missing references appear in the error list.`,
     servers: swaggerServers
@@ -661,7 +637,7 @@ To reproduce the M27 "everything" build, pass \`typePatterns: ["*"]\` and \`prop
   @ApiResponse({
     status: 202,
     description:
-      "Accepted (async:true). Body contains { jobId, status, statusUrl }. Poll GET /manifests/jobs/{jobId}."
+      "Accepted (async:true). Body is the job view (`id`, `type: manifest-build`, `status: queued|running`, …) plus `jobId`/`statusUrl`. Poll GET /jobs/{id}."
   })
   public async GetManifest(
     @Body() body: ManifestInputDto,
@@ -702,9 +678,9 @@ To reproduce the M27 "everything" build, pass \`typePatterns: ["*"]\` and \`prop
       }
     }
 
-    // Async mode: register a job, return 202 with a jobId immediately, and
+    // Async mode: queue a job, return 202 with its id immediately, and
     // continue the build in-process so it is not bound by the ~60s edge/LB
-    // request timeout. Poll GET /manifests/jobs/{jobId}.
+    // request timeout. Poll GET /jobs/{id}.
     if (useAsync) {
       const bearer = extractToken(request);
       const jwt = bearer ? (decode(bearer) as JwtPayload) : {};
@@ -713,27 +689,33 @@ To reproduce the M27 "everything" build, pass \`typePatterns: ["*"]\` and \`prop
       const requestedBy =
         jwt === null || typeof jwt === "string" ? undefined : jwt.unique_name;
 
-      const jobId = randomUUID();
-      const job: ManifestBuildJob = {
-        jobId,
-        status: "running",
-        createdAt: Date.now(),
-        partition: partitionStr,
-        requestedBy,
-        uris: body.uris
-      };
-      MANIFEST_JOBS.set(jobId, job);
-      evictManifestJobs();
-
-      // Fire-and-forget: the build continues after the 202 response is sent, so
-      // it is not bound by the edge/LB request timeout. Any error is captured
-      // into the job record; the promise is deliberately not awaited.
-      void this.runManifestBuildJob(job, body, request);
+      const job = computeJobQueue.submit({
+        type: MANIFEST_BUILD_JOB_TYPE,
+        total: 1,
+        run: async (_signal, onProgress) => {
+          const t0 = Date.now();
+          const { manifest, diagnostics } = await this.buildManifestFromBody(
+            body,
+            request
+          );
+          onProgress(1);
+          logger.info(`[manifest-async] job ${job.id} completed.`);
+          const result: ManifestBuildJobResult = {
+            manifest,
+            diagnostics,
+            partition: partitionStr,
+            requestedBy,
+            uris: body.uris,
+            durationMs: Date.now() - t0
+          };
+          return result;
+        }
+      });
 
       res.status(202).json({
-        jobId,
-        status: job.status,
-        statusUrl: `manifests/jobs/${jobId}`
+        ...job,
+        jobId: job.id,
+        statusUrl: `jobs/${job.id}`
       });
       return;
     }
@@ -757,7 +739,10 @@ To reproduce the M27 "everything" build, pass \`typePatterns: ["*"]\` and \`prop
       }
       res.send(JSON.stringify(manifest, bigIntToString, 2));
     } catch (err) {
-      logger.error("Error occurred during manifest creation.");
+      logger.error({
+        message: "Error occurred during manifest creation.",
+        error: sanitizeErrorForLog(err)
+      });
       throw httpErrorFromEtpError(err);
     }
   }
@@ -799,7 +784,6 @@ To reproduce the M27 "everything" build, pass \`typePatterns: ["*"]\` and \`prop
     );
 
     context.bearer = bearer;
-
     if (body.schemaCompat !== undefined) {
       context.schemaCompat = body.schemaCompat;
     }
@@ -831,7 +815,8 @@ To reproduce the M27 "everything" build, pass \`typePatterns: ["*"]\` and \`prop
         body.typePatterns ?? DEFAULT_DATASPACE_TYPE_PATTERNS,
         maxManifestSize,
         body.propertyFilter ?? "canonical",
-        resolveExcludePatterns(body)
+        resolveExcludePatterns(body),
+        body.followReferences ?? false
       );
       logger.info("Manifest creation successful.");
       return {
@@ -868,92 +853,5 @@ To reproduce the M27 "everything" build, pass \`typePatterns: ["*"]\` and \`prop
     } finally {
       await c.closeSession();
     }
-  }
-
-  /** Background worker for an async manifest build - never throws. */
-  private async runManifestBuildJob(
-    job: ManifestBuildJob,
-    body: ManifestInputDto,
-    request: express.Request
-  ): Promise<void> {
-    const t0 = Date.now();
-    try {
-      const { manifest, diagnostics } = await this.buildManifestFromBody(
-        body,
-        request
-      );
-      job.result = manifest;
-      job.diagnostics = diagnostics;
-      job.status = "completed";
-      logger.info(`[manifest-async] job ${job.jobId} completed.`);
-    } catch (err) {
-      job.status = "failed";
-      job.error = (err as { message?: string })?.message ?? String(err);
-      logger.error(`[manifest-async] job ${job.jobId} failed: ${job.error}`);
-    } finally {
-      job.finishedAt = Date.now();
-      job.durationMs = job.finishedAt - t0;
-      evictManifestJobs();
-    }
-  }
-
-  @Get("jobs/:jobId")
-  @ApiParam({
-    name: "jobId",
-    description: "Job id returned by POST /manifests/build with async:true."
-  })
-  @ApiOperation({
-    summary: "Get the status/result of an async manifest build",
-    description: `Returns the current state of an async manifest build started via \`POST /manifests/build\` with \`async: true\`.
-
-- \`status: "running"\` - build in progress; poll again.
-- \`status: "completed"\` - includes \`manifest\` and \`diagnostics\`.
-- \`status: "failed"\` - includes \`error\`.
-
-Build diagnostics are also echoed in the \`X-Manifest-Build-Diagnostics\` response header when available.`,
-    servers: swaggerServers
-  })
-  @ApiOkResponse({ description: "Job status (and manifest when completed)." })
-  public async GetManifestJob(
-    @Param("jobId") jobId: string,
-    @Res() res: express.Response
-  ): Promise<void> {
-    const job = MANIFEST_JOBS.get(jobId);
-    if (job === undefined) {
-      throw new NotFoundException({
-        description: `No manifest job '${jobId}' (unknown, expired, or handled by another replica)`
-      });
-    }
-
-    res.set("Content-Type", "application/json");
-    if (job.diagnostics !== undefined) {
-      try {
-        res.set("X-Manifest-Build-Diagnostics", JSON.stringify(job.diagnostics));
-      } catch {
-        // Never let header serialization break the response.
-      }
-    }
-
-    const payload: Record<string, unknown> = {
-      jobId: job.jobId,
-      status: job.status,
-      createdAt: new Date(job.createdAt).toISOString(),
-      finishedAt:
-        job.finishedAt !== undefined
-          ? new Date(job.finishedAt).toISOString()
-          : undefined,
-      durationMs: job.durationMs,
-      partition: job.partition,
-      requestedBy: job.requestedBy,
-      uris: job.uris
-    };
-    if (job.status === "completed") {
-      payload.diagnostics = job.diagnostics;
-      payload.manifest = job.result;
-    } else if (job.status === "failed") {
-      payload.error = job.error;
-    }
-
-    res.status(200).send(JSON.stringify(payload, bigIntToString, 2));
   }
 }

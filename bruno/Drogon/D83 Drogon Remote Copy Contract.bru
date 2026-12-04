@@ -1,0 +1,69 @@
+meta {
+  name: D83 Drogon Remote Copy Contract
+  type: http
+  seq: 83
+}
+
+post {
+  url: {{host}}/dataspaces/{{drogonDataspaceId}}/clone
+  body: json
+  auth: none
+}
+
+headers {
+  data-partition-id: {{data-partition-id}}
+  Authorization: Bearer {{access_token}}
+  Content-Type: application/json
+}
+
+body:json {
+  {
+    "DataspaceId": "{{remoteCopyDataspaceIdRaw}}",
+    "Remote": { "Store": "{{remoteStore}}", "Direction": "to", "CreateTarget": true }
+  }
+}
+
+script:pre-request {
+  // Without a configured remote the store name is a placeholder; the gateway
+  // must then answer 501 (no RDMS_REMOTE_TARGETS) before touching any store.
+  const store = bru.getEnvVar("remoteStore");
+  req.setBody({
+    DataspaceId: bru.getEnvVar("remoteCopyDataspaceIdRaw"),
+    Remote: { Store: store || "unconfigured", Direction: "to", CreateTarget: true }
+  });
+}
+
+docs {
+  Drogon lifecycle (remote copy). POST /dataspaces/{id}/clone with a `Remote`
+  body exports the dataspace to the named remote open-etp-server through the
+  store's DataspaceOSDU.CopyDataspaceFromRemote (ETP 2424/9): the remote store
+  pulls the objects and arrays itself, UUIDs are preserved, the target must be
+  empty (CreateTarget creates it).
+
+  Set env `remoteStore` (a key of the gateway's RDMS_REMOTE_TARGETS) and
+  `remoteCopyDataspaceIdRaw` to run the real export; without `remoteStore` the
+  request pins the "no remotes configured" contract (501).
+}
+
+tests {
+  const store = bru.getEnvVar("remoteStore");
+  if (!store) {
+    test("no remote configured: 501 naming RDMS_REMOTE_TARGETS", function () {
+      expect(res.getStatus()).to.equal(501);
+      expect(res.getBody().description).to.include("RDMS_REMOTE_TARGETS");
+    });
+  } else {
+    test("status is 200", function () {
+      expect(res.getStatus()).to.equal(200);
+    });
+    test("exported the whole dataspace to the remote store", function () {
+      const body = res.getBody();
+      expect(body.status).to.equal("ok");
+      expect(body.direction).to.equal("to");
+      expect(body.remote).to.equal(store);
+      expect(body.targetDataspace).to.equal(bru.getEnvVar("remoteCopyDataspaceIdRaw"));
+      expect(body.tables).to.be.an("array").that.includes("obj").and.includes("bin");
+      expect(body.recordCount).to.be.a("number").greaterThan(0);
+    });
+  }
+}
