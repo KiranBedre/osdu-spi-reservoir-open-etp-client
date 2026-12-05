@@ -1,0 +1,57 @@
+meta {
+  name: W06 Import Well Log From WDMS
+  type: http
+  seq: 6
+}
+
+put {
+  url: {{host}}/dataspaces/{{wellsDataspaceId}}/import/logs
+  body: json
+  auth: none
+}
+
+headers {
+  data-partition-id: {{data-partition-id}}
+  Authorization: Bearer {{access_token}}
+}
+
+body:json {
+  {
+    "id": "osdu:work-product-component--WellLog:SYNTH-LOG-X"
+  }
+}
+
+docs {
+  T-W1.4 (UC-W1). Imports WellLog SYNTH-LOG-X (latest = v2) through the stub.
+  Identity oracle: every uuid is uuidV5 of the OSDU record id, so the Well,
+  Wellbore and ChannelSet uuids are known before the call. Resolution must
+  report the wellbore and well fetched from WDMS (resolution "wdms"), 4 channels
+  -> 4 arrays, 3 objects (Well, Wellbore, ChannelSet).
+}
+
+tests {
+  test("status is 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+
+  test("identity: uuids are uuidV5(record id) for well, wellbore and channel set", function () {
+    const b = res.getBody();
+    expect(b.wellUuid).to.equal("d28bbf79-bd17-596a-a7ad-cf42e176435f");
+    expect(b.wellboreUuid).to.equal("66d11b1c-baae-5369-ab19-c8c78ce327b2");
+    expect(b.channelSetUuid).to.equal("9629c69f-47f0-533d-941e-93728dabf5de");
+    bru.setVar("wdmsWellUuid", b.wellUuid);
+    bru.setVar("wdmsWellboreUuid", b.wellboreUuid);
+    bru.setVar("wdmsLogXUuid", b.channelSetUuid);
+  });
+
+  test("content: latest version, all 4 curves, 3 objects + 4 arrays", function () {
+    const b = res.getBody();
+    expect(b.source.id).to.equal("osdu:work-product-component--WellLog:SYNTH-LOG-X");
+    expect(b.source.version).to.equal(2);
+    expect(b.source.wellboreId).to.equal("osdu:master-data--Wellbore:SYNTH-1-B");
+    expect(b.source.wellId).to.equal("osdu:master-data--Well:SYNTH-1");
+    expect(b.mnemonics).to.deep.equal(["DEPTH", "GR", "RHOB", "WF"]);
+    expect(b.objectsStored).to.equal(3);
+    expect(b.arraysStored).to.equal(4);
+  });
+}

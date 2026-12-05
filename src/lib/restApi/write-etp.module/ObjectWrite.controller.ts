@@ -22,6 +22,7 @@ import {
   HttpCode,
   InternalServerErrorException,
   Param,
+  Post,
   Put,
   Query,
   Req,
@@ -57,8 +58,16 @@ import {
   IsInt,
   ArrayNotEmpty,
   IsIn,
-  Min
+  Max,
+  Min,
+  validateSync
 } from "class-validator";
+import { plainToInstance } from "class-transformer";
+import TableWriteAPI, { columnTableBody, columnTableDoc } from "./TableWrite.handler";
+import type { ColumnBasedTableSpec } from "../../builders";
+
+const columnTableSchema = (columnTableBody as { schema: Record<string, unknown> & { example?: unknown } }).schema;
+const tableWrite = new TableWriteAPI();
 
 import express from "express";
 
@@ -81,14 +90,17 @@ import {
   errorMessageSchema,
   extractDataPartitionId,
   extractToken,
+  extractUserInfo,
   getSchemasForType,
   httpErrorFromEtpError,
   partitionPattern,
   patternString,
+  requireProtocol,
   swaggerServers,
   transactionIdQueryParam,
   uuidPattern,
-  webSocketSessionTerminatedSchema
+  webSocketSessionTerminatedSchema,
+  withTransaction
 } from "../ControllerUtils";
 
 import { AvroString, Integer32 } from "../../common/Etp12";
@@ -98,6 +110,8 @@ import { bigIntToString } from "../../mlTypes/XmlJsonUtil";
 
 import { ValidatorClient } from "../../client/ValidatorClient";
 import type { ValidationReport } from "../../client/ValidatorClient";
+import { finalizeReport } from "../../validation/ResqmlValidator";
+import { preflightArrayContracts } from "./ArrayContractPreflight";
 
 import { AnyTypedArray } from "../../protocols/ArrayCustomer";
 import { EmlObjectDto } from "../read-etp.module/Object.controller";
@@ -113,12 +127,52 @@ import { versionQueryParam } from "../read-etp.module/Resource.controller";
 
 import { qualifiedTypeRegex } from "../../common/EtpQualifiedType";
 
+import {
+  arrayPathFor,
+  ChannelArray,
+  extractProdmlArrays,
+  injectExternalArrayRefs,
+  shouldExtractArrays
+} from "../shared/channelArrays";
+
 import logging from "../../common/Logging";
 import { ErrorCode, EtpDataValue, EtpError } from "../../common/EtpTypes";
+import { mapLimit, concurrency } from "../../common/Util";
 const logger = logging.getLogger("EtpClient");
 
 const base64Pattern =
   /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
+
+/** Body of `POST /resources/{type}/{guid}/clone`. */
+export class CloneObjectDto {
+  @ApiProperty({
+    description:
+      "Number of levels of *sources* (objects referencing the root) cloned together with the root; 0 clones the root only.",
+    example: 1,
+    default: 0,
+    minimum: 0,
+    maximum: 10,
+    required: false
+  })
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(10)
+  sourcesDepth?: number;
+
+  @ApiProperty({
+    description:
+      "Optional filter on the qualified types of the cloned objects; it applies to the sources **and** the root (a root of another type is skipped).",
+    example: ["resqml20.obj_WellboreFrameRepresentation"],
+    required: false,
+    type: [String],
+    pattern: patternString(dataObjectTypePattern)
+  })
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  dataObjectTypes?: string[];
+}
 
 export class DataArrayDto {
   @ApiProperty({
@@ -294,14 +348,28 @@ export default class MutationsAPI {
    * @memberof MutationsAPI
    */
   @Put()
+  @ApiQuery({
+    name: "format",
+    required: false,
+    description:
+      "Body format. Omit for a JSON array of Energistics objects. `column-table`: the body is a column-based table " +
+      "spec (see the example) and the gateway authors the EML 2.3 ColumnBasedTable, its proxy and the column arrays.",
+    schema: { type: "string", enum: ["column-table"] }
+  })
   @ApiBody({
-    description: "JSON array of resqml objects",
+    description: "JSON array of resqml objects, or (with `?format=column-table`) one column-based table spec",
     schema: {
-      type: "array",
-      maxItems: 10000,
-      items: getSchemasForType(EmlObjectDto)
+      oneOf: [
+        {
+          type: "array",
+          maxItems: 10000,
+          items: getSchemasForType(EmlObjectDto)
+        },
+        columnTableSchema
+      ]
     },
     examples: {
+      "Column-based table (?format=column-table)": { value: columnTableSchema.example },
       "PointSet And Associates": {
         value: [
           {
@@ -409,10 +477,28 @@ export default class MutationsAPI {
   })
   @ApiQuery(transactionIdQueryParam)
   @ApiQuery({
+    name: "extractChannelArrays",
+    required: false,
+    description:
+      "Controls extraction of inline ProdML sample data into external ETP data " +
+      "arrays under `/PRODML/<uuid>/<mnemonic>` (replaced by `ExternalDataArrayPart` " +
+      "references, mirroring WITSML log channel handling): time-series " +
+      "(`<DataValue>`) → Time/Value channels; DTS (ChannelSet / MeasurementTrace) → " +
+      "per-mnemonic temperature channels. DAS (Raw/Fbe/Spectra) is skipped - its " +
+      "arrays are HDF5-only, ingested via `PUT …/epc`. **Policy:** 'true' forces " +
+      "extraction at any size; 'false' disables it; when omitted, extraction is " +
+      "automatic only for ProdML payloads larger than the 64 KiB inline threshold. " +
+      "Non-ProdML objects are unaffected.",
+    schema: { type: "string", enum: ["false", "true"], default: "false" }
+  })
+  @ApiQuery({
     name: "validate",
     required: false,
     description:
-      "When 'true', runs RESQML validation (XSD, DOR integrity, business rules) on the objects before writing. " +
+      "When 'true', runs RESQML validation (XSD, DOR integrity, business rules) on the objects before writing, " +
+      "plus the array contract: for representations that pin their array shapes (Grid2d axis counts, PointSet/PolylineSet " +
+      "counts, trajectory KnotCount, frame NodeCount) the referenced arrays are looked up in the store and their dimensions " +
+      "and number family compared (category `array_contract`; an array not written yet is a warning, a mismatch an error). " +
       "The write still proceeds but the response includes a `validation` report. " +
       "Set to 'strict' to reject the write on validation errors (returns 400).",
     schema: {
@@ -460,7 +546,7 @@ Each object must conform to the Energistics JSON schema for its type and include
 
 **Custom metadata**: Include a \`_ResourceCustomData\` field (JSON key-value object) to attach extra metadata to the ETP resource.
 
-**Batch size**: Objects are sent to the ETP server in batches. For very large payloads (>100 objects), consider splitting across multiple calls within the same transaction.`,
+**Column-based table** (\`?format=column-table\`): ${columnTableDoc.description}\n\n**Batch size**: Objects are sent to the ETP server in batches. For very large payloads (>100 objects), consider splitting across multiple calls within the same transaction.`,
     servers: swaggerServers
   })
   public async PutDataObject(
@@ -468,8 +554,21 @@ Each object must conform to the Energistics JSON schema for its type and include
     @Param() params: FindInDataSpaceParams,
     @Query("transactionId") transactionId?: string,
     @Query("validate") validate?: string,
-    @Req() request?: express.Request
+    @Query("extractChannelArrays") extractChannelArrays?: string,
+    @Req() request?: express.Request,
+    @Query("format") format?: string
   ): Promise<boolean | Record<string, unknown>> {
+    if (format === "column-table") {
+      return tableWrite.putColumnBasedTable(
+        requestBody as unknown as ColumnBasedTableSpec,
+        params,
+        transactionId,
+        request
+      );
+    }
+    if (format !== undefined) {
+      throw new BadRequestException({ description: "Query param 'format' only accepts 'column-table'" });
+    }
     logger.info(
       `Received request to put data objects in dataspace: ${params.dataspaceId}`
     );
@@ -503,9 +602,11 @@ Each object must conform to the Energistics JSON schema for its type and include
         extractToken(request),
         extractDataPartitionId(request),
         undefined,
-        transactionId
+        transactionId,
+        extractUserInfo(request)
       );
       logger.info("Session created successfully.");
+      requireProtocol(c, Energistics.Etp.v12.Datatypes.Protocol.Store);
 
       const builder = new XMLBuilder();
       const dataObjects = requestBody.map(b => {
@@ -581,6 +682,56 @@ Each object must conform to the Energistics JSON schema for its type and include
         };
       });
 
+      // ── Optional ProdML array extraction (time-series, DTS, DAS-aware) ──
+      // Mirrors WITSML log-channel handling: pull inline sample data out of
+      // ProdML objects into external ETP arrays so growing data is stored the
+      // same domain-neutral way. Opt-in and strictly gated to prodml objects, so
+      // default behavior for every other domain is unchanged.
+      //   • time-series (<DataValue>)      → aligned Time/Value channels
+      //   • DTS (ChannelSet / trace)       → per-mnemonic temperature channels
+      //   • DAS (Raw/Fbe/Spectra)          → skipped (arrays are HDF5-only; use
+      //                                       the PUT …/epc route)
+      const prodmlArrayJobs: { uri: string; uuid: string; arrays: ChannelArray[] }[] = [];
+      if (extractChannelArrays !== "false") {
+        for (let i = 0; i < dataObjects.length; i++) {
+          const uri = dataObjects[i].resource.uri;
+          if (!/(?:^|\/)prodml\d+\./i.test(uri)) continue;
+          const buf = dataObjects[i].data as Buffer;
+          // First-class ingest policy: force with ?extractChannelArrays=true,
+          // opt out with =false, otherwise auto-extract only oversized payloads
+          // (the ary table inlines ≤64 KiB; bigger inline XML bloats obj + reparse).
+          if (!shouldExtractArrays({ override: extractChannelArrays, byteLength: buf.length })) {
+            continue;
+          }
+          let objXml = Buffer.from(buf).toString("utf-8");
+          const { arrays, kind } = extractProdmlArrays(objXml, uri);
+          // DAS objects (kind === "das") and objects with no inline samples are
+          // left untouched - DAS rides the HDF5/EPC ingest path.
+          if (arrays.length === 0) continue;
+          const uuid = String(requestBody[i].Uuid);
+          if (kind === "timeseries") {
+            // Strip inline <DataValue>...</DataValue> sample blocks now stored externally.
+            objXml = objXml.replace(
+              /<(?:[\w]+:)?DataValue\b[^>]*>[\s\S]*?<\/(?:[\w]+:)?DataValue>/gi,
+              ""
+            );
+          } else if (kind === "channel") {
+            // Strip DTS/ChannelSet inline <Data> row containers now stored externally.
+            objXml = objXml.replace(
+              /<(?:[\w]+:)?logData\b[^>]*>[\s\S]*?<\/(?:[\w]+:)?logData>/gi,
+              ""
+            );
+            objXml = objXml.replace(
+              /<(?:[\w]+:)?Data>\s*(?:<(?:[\w]+:)?(?:MnemonicList|Data)>[\s\S]*?<\/(?:[\w]+:)?Data>\s*)+<\/(?:[\w]+:)?Data>/gi,
+              ""
+            );
+          }
+          objXml = injectExternalArrayRefs(objXml, uuid, arrays, "PRODML");
+          dataObjects[i].data = Buffer.from(objXml, "utf-8");
+          prodmlArrayJobs.push({ uri, uuid, arrays });
+        }
+      }
+
       // ── Optional RESQML validation ──
       let validationReport: ValidationReport | undefined;
       const doValidate = validate === "true" || validate === "strict";
@@ -614,6 +765,18 @@ Each object must conform to the Energistics JSON schema for its type and include
           };
         });
         validationReport = await validator.validateObjects(xmlPayloads);
+        // Array contracts: the representation's counts against the arrays it
+        // references, as the store sees them right now (same session, so
+        // arrays already put in this transaction count). Missing arrays are
+        // warnings, shape or number-family mismatches are errors.
+        const contractErrors = await preflightArrayContracts(
+          c,
+          dataObjects.map((d, i) => ({ uri: d.resource.uri, object: requestBody[i] as unknown as Record<string, unknown> }))
+        );
+        if (contractErrors.length > 0) {
+          validationReport.errors.push(...contractErrors);
+          finalizeReport(validationReport);
+        }
         logger.info(
           `Validation: ${validationReport.is_valid ? "VALID" : "INVALID"} ` +
           `(${validationReport.error_count} errors, ${validationReport.warning_count} warnings)`
@@ -631,8 +794,32 @@ Each object must conform to the Energistics JSON schema for its type and include
       }
 
       logger.info("Sending data objects...");
-      const r = await c.putDataObjects(dataObjects as DataObject[]);
+      // Rethrow store rejections (dangling references, bad UUIDs, unknown
+      // dataspace) so they reach the caller as 4xx with the ETP reason instead
+      // of an HTTP 200 whose body is `false`.
+      const r = await c.putDataObjects(dataObjects as DataObject[], {
+        throwOnError: true
+      });
       logger.info("Data objects sent successfully.");
+
+      // Store extracted ProdML time-series arrays in the same session/transaction.
+      const prodmlJobs = prodmlArrayJobs.flatMap(job =>
+        job.arrays.map(ch => ({ job, ch }))
+      );
+      // Bounded-concurrency fan-out (RDMS_CONCURRENCY_FETCH). Fail-fast: the
+      // first array failure propagates to the outer handler (which closes the
+      // session / aborts the uncommitted work) so no partial series is kept.
+      await mapLimit(prodmlJobs, concurrency.fetch, async ({ job, ch }) => {
+          const arrayId: IArrayId = {
+            uri: job.uri,
+            pathInResource: arrayPathFor("PRODML", job.uuid, ch.mnemonic)
+          };
+          await c!.putDataArray(arrayId, ch.dimensions, ch.values);
+          logger.info(
+            `  Stored ProdML array ${ch.mnemonic} (${ch.dimensions.join("×")}) for ${job.uuid}`
+          );
+      });
+
       if (!transactionId) {
         logger.info("Closing session...");
         await c.closeSession();
@@ -693,9 +880,11 @@ Each object must conform to the Energistics JSON schema for its type and include
         extractToken(request),
         extractDataPartitionId(request),
         undefined,
-        transactionId
+        transactionId,
+        extractUserInfo(request)
       );
       logger.info("Session created successfully.");
+      requireProtocol(c, Energistics.Etp.v12.Datatypes.Protocol.Store);
       logger.info("Deleting data object...");
       await c.deleteObjects(uris);
       logger.info("Data object deleted successfully.");
@@ -711,6 +900,68 @@ Each object must conform to the Energistics JSON schema for its type and include
       }
       throw httpErrorFromEtpError(err);
     }
+  }
+
+  @Post(":dataObjectType/:guid/clone")
+  @ApiQuery(transactionIdQueryParam)
+  @HttpCode(201)
+  @ApiOperation({
+    summary: "Clone a data object with its referencing sources",
+    description: `Clone a data object **inside its dataspace** together with the objects that reference it (its *sources*), down to \`sourcesDepth\` levels. Every copy receives a new UUID, references among the copies are rewritten and the arrays are duplicated, so the clone is an independent subtree (e.g. a trajectory with its frames and activities).\n\nBacked by the open-etp-server \`StoreOSDU.CopyDataObjectsByValue\` (ETP protocol 2404); 501 when the store did not negotiate it. Runs in the given transaction, otherwise in a transaction of its own that is committed on success (the copy is only durable inside a committed transaction).`,
+    servers: swaggerServers
+  })
+  @ApiBody({ type: CloneObjectDto })
+  @ApiOkResponse({
+    description: "URIs of the newly created copies",
+    schema: { type: "array", items: { type: "string" } }
+  })
+  public async CloneDataObject(
+    @Param() params: FindInObjectParams,
+    @Body() body: CloneObjectDto,
+    @Query("transactionId") transactionId?: string,
+    @Req() request?: express.Request
+  ): Promise<string[]> {
+    logger.info(
+      `Received request to clone data object in dataspace: ${params.dataspaceId}, type: ${params.dataObjectType}, guid: ${params.guid}, sourcesDepth: ${body.sourcesDepth ?? 0}`
+    );
+    const m = qualifiedTypeRegex.exec(params.dataObjectType);
+    const uri = EtpUri.createObjectUri(
+      params.dataspaceId,
+      m?.groups?.domainFamily ?? "",
+      m?.groups?.domainVersion ?? "",
+      m?.groups?.dataType ?? "",
+      params.guid
+    ).uri;
+    const caller = {
+      jwt: extractToken(request),
+      dataPartitionId: extractDataPartitionId(request),
+      userInfo: extractUserInfo(request)
+    };
+    return withTransaction(
+      caller,
+      params.dataspaceId,
+      transactionId,
+      async txId => {
+        const c = await createSession(
+          caller.jwt,
+          caller.dataPartitionId,
+          undefined,
+          txId,
+          caller.userInfo
+        );
+        try {
+          requireProtocol(c, Energistics.Etp.v12.Datatypes.Protocol.StoreOSDU);
+          return await c.copyDataObjectsByValue(
+            uri,
+            body.sourcesDepth ?? 0,
+            body.dataObjectTypes ?? []
+          );
+        } catch (err) {
+          logger.error(`Error occurred while cloning data object: ${err}`);
+          throw httpErrorFromEtpError(err);
+        }
+      }
+    );
   }
 
   /**
@@ -890,13 +1141,51 @@ Each object must conform to the Energistics JSON schema for its type and include
    * @memberof MutationsAPI
    */
   @Put("arrays")
+  @ApiConsumes("application/json", "application/octet-stream")
   @ApiQuery(transactionIdQueryParam)
-  @ApiBody({
-    description: "JSON array of array information",
+  @ApiQuery({ name: "dataObjectType", required: false, description: "octet-stream only: Energistics type of the object owning the array (e.g. eml20.obj_EpcExternalPartReference)" })
+  @ApiQuery({ name: "guid", required: false, description: "octet-stream only: UUID of the object owning the array" })
+  @ApiQuery({ name: "pathInResource", required: false, description: "octet-stream only: path of the array inside the resource (e.g. /RESQML/<uuid>/points_patch0)" })
+  @ApiQuery({
+    name: "arrayType",
+    required: false,
+    description: "Element type of the binary payload",
+    schema: { type: "string", enum: arrayTypeString }
+  })
+  @ApiQuery({
+    name: "dimensions",
+    required: false,
+    description:
+      "Number of items in each dimension (repeat the param per dimension, e.g. dimensions=100&dimensions=3)",
+    isArray: true,
+    type: "integer",
     schema: {
       type: "array",
-      maxItems: 10000,
-      items: getSchemasForType(DataArrayDto)
+      maxItems: 1000,
+      items: {
+        type: "integer",
+        format: "int32",
+        minimum: 1,
+        maximum: 1000000
+      }
+    }
+  })
+  @ApiQuery(startsQueryParam)
+  @ApiQuery(countsQueryParam)
+  @ApiBody({
+    description:
+      "`application/json`: JSON array of array information. " +
+      "`application/octet-stream`: raw little-endian bytes of ONE array; identity and shape come from the query " +
+      "(`dataObjectType`, `guid`, `pathInResource`, `arrayType`, `dimensions`, optional `starts`/`counts`).",
+    schema: {
+      oneOf: [
+        {
+          type: "array",
+          maxItems: 10000,
+          items: getSchemasForType(DataArrayDto)
+        },
+        { type: "string", format: "binary" }
+      ]
     },
     examples: {
       externalPartReference: {
@@ -927,16 +1216,50 @@ Each object must conform to the Energistics JSON schema for its type and include
     )
   )
   @ApiOperation({
-    summary: "Create or update a data array",
-    description: `Create or update a data array attached to an existing object (well log curves, grid properties, seismic traces, etc.).\n\n**Data formats**: Provide \`Data\` as a JSON number array or a base64-encoded string. For float arrays, JSON \`null\` values are converted to IEEE 754 NaN (standard missing-value representation).\n\n**Subarrays**: Include \`Starts\` and \`Counts\` to write a slice of an existing array. Both must be present together and match the \`Dimensions\` length.\n\n**Empty arrays**: Omit \`Data\` to create an empty array with the specified dimensions and type.\n\n**Chunking**: Large arrays (> ~10 MB) are automatically chunked by the ETP layer into multiple WebSocket messages.\n\n**Transaction**: Should be done within a transaction - pass \`transactionId\` from \`POST /dataspaces/{ds}/transactions\`.`,
+    summary: "Create or update data arrays (JSON) or one array from a raw binary body (octet-stream)",
+    description: `Create or update a data array attached to an existing object (well log curves, grid properties, seismic traces, etc.).\n\n**Data formats**: Provide \`Data\` as a JSON number array or a base64-encoded string. For float arrays, JSON \`null\` values are converted to IEEE 754 NaN (standard missing-value representation).\n\n**Subarrays**: Include \`Starts\` and \`Counts\` to write a slice of an existing array. Both must be present together and match the \`Dimensions\` length.\n\n**Empty arrays**: Omit \`Data\` to create an empty array with the specified dimensions and type.\n\n**Chunking**: Large arrays (> ~10 MB) are automatically chunked by the ETP layer into multiple WebSocket messages.\n\n**Transaction**: Should be done within a transaction - pass \`transactionId\` from \`POST /dataspaces/{ds}/transactions\`.\n\n### application/octet-stream\nBinary counterpart to \`PUT /resources/arrays\` for a **single** array. The request body is the raw little-endian bytes of the array (no JSON envelope, no base64), and the array identity/shape are passed as path and query parameters. This avoids base64's ~33% size inflation and JSON parsing for large numeric arrays.\n\n**arrayType**: element type of the bytes (e.g. \`Float64Array\`).\n**dimensions**: repeat per dimension, e.g. \`dimensions=100&dimensions=3\`.\n**starts/counts**: optional, to write a subarray slice (both required together, matching \`dimensions\` length).\n**Empty body**: creates an empty array of the given dimensions and type.\n**Transaction**: should be done within a transaction - pass \`transactionId\` from \`POST /dataspaces/{ds}/transactions\`.`,
     servers: swaggerServers
   })
   public async PutDataArray(
     @Body() requestBody: DataArrayDto[],
     @Param() params: FindInDataSpaceParams,
     @Query("transactionId") transactionId?: string,
-    @Req() request?: express.Request
+    @Req() request?: express.Request,
+    @Query("dataObjectType") dataObjectType?: string,
+    @Query("guid") guid?: string,
+    @Query("pathInResource") pathInResource?: string,
+    @Query("arrayType") arrayType?: string,
+    @Query("dimensions", OptionalParseIntArrayPipe)
+    dimensions?: number[] | number,
+    @Query("starts", OptionalParseIntArrayPipe) starts?: number[] | number,
+    @Query("counts", OptionalParseIntArrayPipe) counts?: number[] | number
   ): Promise<boolean[]> | never {
+    if (request?.is("application/octet-stream")) {
+      const arrayParams = plainToInstance(DataArrayParams, {
+        dataspaceId: params.dataspaceId,
+        dataObjectType,
+        guid,
+        pathInResource
+      });
+      const errors = validateSync(arrayParams, { whitelist: true, forbidNonWhitelisted: true });
+      if (errors.length > 0) {
+        throw new BadRequestException({
+          description:
+            "octet-stream upload requires query params dataObjectType, guid and pathInResource: " +
+            errors.flatMap(e => Object.values(e.constraints ?? {})).join("; ")
+        });
+      }
+      const ok = await this.PutDataArrayBinary(
+        arrayParams,
+        arrayType,
+        dimensions,
+        starts,
+        counts,
+        transactionId,
+        request
+      );
+      return [ok];
+    }
     logger.info(
       `Received request to put data arrays in dataspace: ${params.dataspaceId}`
     );
@@ -974,7 +1297,8 @@ Each object must conform to the Energistics JSON schema for its type and include
         extractToken(request),
         extractDataPartitionId(request),
         undefined,
-        transactionId
+        transactionId,
+        extractUserInfo(request)
       );
       if (!c) {
         throw new InternalServerErrorException({
@@ -982,6 +1306,7 @@ Each object must conform to the Energistics JSON schema for its type and include
         });
       }
       logger.info("Session created successfully.");
+      requireProtocol(c, Energistics.Etp.v12.Datatypes.Protocol.DataArray);
       // Pre-validate: check that referenced container objects exist in the dataspace
       // This catches mismatched UUIDs early with a clear error instead of an opaque ETP failure
       const uniqueContainers = new Map<string, string>();
@@ -1016,8 +1341,12 @@ Each object must conform to the Energistics JSON schema for its type and include
           }
         }
       }
-      const r = await Promise.all(
-        requestBody.map(async a => {
+      // Bounded-concurrency fan-out (RDMS_CONCURRENCY_FETCH) instead of an
+      // unbounded Promise.all, so a large array batch cannot exhaust sockets.
+      const r = await mapLimit(
+        requestBody,
+        concurrency.fetch,
+        async a => {
           const m = qualifiedTypeRegex.exec(a.ContainerType);
           const uri = EtpUri.createObjectUri(
             params.dataspaceId,
@@ -1132,7 +1461,7 @@ Each object must conform to the Energistics JSON schema for its type and include
           }
           logger.info("Creating full data array...");
           return c!.putDataArray(dataArray, a.Dimensions, dataArr);
-        })
+        }
       );
       logger.info("Data arrays processed successfully.");
       if (!transactionId) {
@@ -1159,52 +1488,6 @@ Each object must conform to the Energistics JSON schema for its type and include
     return Array.isArray(v) ? v : [v];
   }
 
-  @Put(":dataObjectType/:guid/arrays/:pathInResource")
-  @ApiConsumes("application/octet-stream")
-  @ApiBody({
-    description:
-      "Raw little-endian array bytes matching `arrayType`. Send an empty body to create an empty array of the given `dimensions`.",
-    required: false,
-    schema: { type: "string", format: "binary" }
-  })
-  @ApiQuery({
-    name: "arrayType",
-    required: true,
-    description: "Element type of the binary payload",
-    schema: { type: "string", enum: arrayTypeString }
-  })
-  @ApiQuery({
-    name: "dimensions",
-    required: true,
-    description:
-      "Number of items in each dimension (repeat the param per dimension, e.g. dimensions=100&dimensions=3)",
-    isArray: true,
-    type: "integer",
-    schema: {
-      type: "array",
-      maxItems: 1000,
-      items: {
-        type: "integer",
-        format: "int32",
-        minimum: 1,
-        maximum: 1000000
-      }
-    }
-  })
-  @ApiQuery(startsQueryParam)
-  @ApiQuery(countsQueryParam)
-  @ApiQuery(transactionIdQueryParam)
-  @ApiOkResponse({ description: "Success", schema: { type: "boolean" } })
-  @ApiBadRequestResponse(
-    errorMessageSchema(
-      `Validation Failed: Invalid Range: Starts + Counts exceed Dimensions`
-    )
-  )
-  @ApiOperation({
-    summary: "Create or update a data array from a raw binary body",
-    description: `Binary counterpart to \`PUT /resources/arrays\` for a **single** array. The request body is the raw little-endian bytes of the array (no JSON envelope, no base64), and the array identity/shape are passed as path and query parameters. This avoids base64's ~33% size inflation and JSON parsing for large numeric arrays.\n\n**arrayType**: element type of the bytes (e.g. \`Float64Array\`).\n**dimensions**: repeat per dimension, e.g. \`dimensions=100&dimensions=3\`.\n**starts/counts**: optional, to write a subarray slice (both required together, matching \`dimensions\` length).\n**Empty body**: creates an empty array of the given dimensions and type.\n**Transaction**: should be done within a transaction — pass \`transactionId\` from \`POST /dataspaces/{ds}/transactions\`.`,
-    servers: swaggerServers
-  })
   public async PutDataArrayBinary(
     @Param() params: DataArrayParams,
     @Query("arrayType") arrayType?: string,
@@ -1262,7 +1545,8 @@ Each object must conform to the Energistics JSON schema for its type and include
         extractToken(request),
         extractDataPartitionId(request),
         undefined,
-        transactionId
+        transactionId,
+        extractUserInfo(request)
       );
 
       let result: boolean;

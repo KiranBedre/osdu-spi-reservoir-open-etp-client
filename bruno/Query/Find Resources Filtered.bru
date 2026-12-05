@@ -1,0 +1,64 @@
+meta {
+  name: Find Resources Filtered
+  type: http
+  seq: 7
+}
+
+post {
+  url: {{host}}/query/resources/find
+  body: json
+  auth: none
+}
+
+headers {
+  data-partition-id: {{data-partition-id}}
+  Authorization: Bearer {{access_token}}
+}
+
+body:json {
+  {
+    "uri": "eml:///dataspace('{{seededDataspaceIdRaw}}')",
+    "scope": "self",
+    "depth": 1,
+    "dataObjectTypes": ["witsml21.Well", "witsml21.Wellbore"],
+    "titleContains": "well",
+    "modifiedSince": "2020-01-01T00:00:00.000Z",
+    "includeContent": true,
+    "format": "json",
+    "skip": 0,
+    "top": 25
+  }
+}
+
+docs {
+  Route coverage: POST /query/resources/find with the narrowing and paging
+  options that the former POST /witsml/query carried: `titleContains`,
+  `uuids`, `skip`/`top` (with `total` = match count before paging) and
+  `format: json` content. Vocabulary mapping from the removed route:
+  dataspace + relatedTo -> uri, objectType(s) -> dataObjectTypes,
+  content/xml -> data, count/total -> resources.length/total.
+}
+
+tests {
+  test("status is 200 or 404", function () {
+    expect(res.getStatus()).to.be.oneOf([200, 404]);
+  });
+
+  test("paged envelope with total and typed resources when 200", function () {
+    if (res.getStatus() === 200) {
+      const b = res.getBody();
+      expect(b.total).to.be.a("number");
+      expect(b.resources).to.be.an("array");
+      expect(b.resources.length).to.be.at.most(25);
+      expect(b.total).to.be.at.least(b.resources.length);
+      b.resources.forEach(function (x) {
+        expect(x).to.have.property("uri");
+        expect(x.dataObjectType).to.be.oneOf(["witsml21.Well", "witsml21.Wellbore"]);
+        expect(x.uuid).to.be.a("string");
+        expect(x.name.toLowerCase()).to.include("well");
+        expect(x.format).to.equal("json");
+        expect(x.data).to.be.an("object");
+      });
+    }
+  });
+}

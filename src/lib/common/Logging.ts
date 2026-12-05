@@ -20,6 +20,36 @@ import { LoggerFactory } from "../providers/LoggerFactory";
 
 type LoggerName = "EtpClient" | "Jest";
 
+/**
+ * Keep diagnostic primitives without serializing request, token or socket state.
+ */
+export const sanitizeErrorForLog = (err: unknown): Record<string, unknown> => {
+  if (err instanceof Error) {
+    const e = err as Error & { code?: unknown };
+    return {
+      name: e.name,
+      message: e.message,
+      code:
+        typeof e.code === "number" || typeof e.code === "string"
+          ? e.code
+          : undefined,
+      stack: e.stack
+    };
+  }
+  if (err && typeof err === "object") {
+    const e = err as { name?: unknown; message?: unknown; code?: unknown };
+    return {
+      name: typeof e.name === "string" ? e.name : undefined,
+      message: typeof e.message === "string" ? e.message : undefined,
+      code:
+        typeof e.code === "number" || typeof e.code === "string"
+          ? e.code
+          : undefined
+    };
+  }
+  return { message: String(err) };
+};
+
 export interface ILogger {
   debug(data: unknown): void;
   info(data: unknown): void;

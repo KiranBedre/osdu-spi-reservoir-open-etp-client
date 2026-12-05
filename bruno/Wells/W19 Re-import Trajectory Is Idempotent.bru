@@ -1,0 +1,40 @@
+meta {
+  name: W19 Re-import Trajectory Is Idempotent
+  type: http
+  seq: 19
+}
+
+put {
+  url: {{host}}/dataspaces/{{wellsDataspaceId}}/import/trajectory
+  body: json
+  auth: none
+}
+
+headers {
+  data-partition-id: {{data-partition-id}}
+  Authorization: Bearer {{access_token}}
+}
+
+body:json {
+  {
+    "id": "osdu:work-product-component--WellboreTrajectory:SYNTH-TRAJ-1",
+    "resqml": { "crsUuid": "{{seedCrsUuid}}", "origin": { "x": 0, "y": 0, "z": 0 } }
+  }
+}
+
+docs {
+  T-W2.4 (UC-W2). Re-importing the trajectory yields the same representation /
+  datum / interpretation uuids; W20 proves the RESQML counts did not grow.
+}
+
+tests {
+  test("status is 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+
+  test("same derived uuids", function () {
+    const b = res.getBody();
+    expect(b.trajectoryUuid).to.equal("b00bac99-ff88-570e-9086-fbc97ec1103e");
+    expect(b.uuid).to.equal(bru.getVar("wdmsTrajRepUuid"));
+  });
+}

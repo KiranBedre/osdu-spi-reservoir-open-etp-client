@@ -1,0 +1,45 @@
+meta {
+  name: Get Seismic Vocabulary
+  type: http
+  seq: 4
+}
+
+get {
+  url: {{host}}/vocab/seismic
+  body: none
+  auth: none
+}
+
+headers {
+  data-partition-id: {{data-partition-id}}
+}
+
+docs {
+  Route coverage: GET /vocab/{vocabulary} with vocabulary=seismic (the
+  non-PWLS branch of the folded vocabulary route). Stateless, no dataspace,
+  no auth. Returns the canonical seismic property kinds that
+  POST /vocab/seismic/validate accepts; the kinds validated in seq 2 must be
+  listed here, and the folded route must not fall through to the PWLS
+  catalogue.
+}
+
+tests {
+  test("status is 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+
+  test("seismic property-kind catalogue, not the PWLS one", function () {
+    const b = res.getBody();
+    expect(b.schemaVersion).to.equal("seismic-property-kinds");
+    expect(b.kinds).to.be.an("array").that.is.not.empty;
+    expect(b).to.not.have.property("properties");
+  });
+
+  test("canonical kinds behind the aliases validated in seq 2 are catalogued", function () {
+    const kinds = res.getBody().kinds;
+    ["acoustic impedance", "RMS velocity", "two-way time", "Vp", "Vs"].forEach(function (k) {
+      expect(kinds, k).to.include(k);
+    });
+    expect(kinds).to.not.include("made-up attribute");
+  });
+}

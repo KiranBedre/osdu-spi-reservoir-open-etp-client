@@ -1,0 +1,45 @@
+meta {
+  name: W37 Second Build Mints Nothing
+  type: http
+  seq: 37
+}
+
+post {
+  url: {{host}}/manifests/build
+  body: json
+  auth: none
+}
+
+headers {
+  data-partition-id: {{data-partition-id}}
+  Authorization: Bearer {{access_token}}
+}
+
+body:json {
+  {
+    "uris": ["eml:///dataspace('{{wellsDataspaceIdRaw}}')"],
+    "typePatterns": ["witsml21.Well", "witsml21.Wellbore", "witsml21.ChannelSet"],
+    "createMissingReferences": true
+  }
+}
+
+docs {
+  T-W3.4 step 3: with the catalog holding every id, the RDDMS-minted
+  Well/Wellbore are NOT re-emitted (catalog is the authority, I1). The aliased
+  pair is still emitted because the catalog record must receive the RDDMS
+  DDMSDatasets link (the stub serves no record body, so the fresh projection is
+  sent with the next version).
+}
+
+tests {
+  test("status is 201", function () {
+    expect(res.getStatus()).to.equal(201);
+  });
+
+  test("minted records are not re-minted; aliased records are reconciled", function () {
+    const md = res.getBody().MasterData.filter(r => /master-data--Well(bore)?:/.test(r.kind));
+    const ids = md.map(r => r.id).sort();
+    expect(ids).to.deep.equal(["osdu:master-data--Well:SYNTH-1", "osdu:master-data--Wellbore:SYNTH-1-B"]);
+    for (const r of md) { expect(r.version, r.id + " version").to.equal(2); }
+  });
+}

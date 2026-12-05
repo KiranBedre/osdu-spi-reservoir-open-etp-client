@@ -248,8 +248,7 @@ export class OSDUContext {
     // id that downstream services (e.g. the Osdu_ingest DAG CRS validation)
     // reject. Preserve literal colons while still escaping other unsafe chars.
     const encodedValue = encodeURIComponent(value).replace(/%3A/g, ":");
-    const ref = `${this.partition
-      }:reference-data--${referenceType}:${encodedValue}:`;
+    const ref = `${this.partition}:reference-data--${referenceType}:${encodedValue}:`;
     if (referenceType !== "PropertyType" || PropertyTypesIds.has(value)) {
       // Do not create reference for Standards Resqml PropertyTypes
       this.references.add(ref);
@@ -382,15 +381,11 @@ export class OSDUContext {
   }
 
   /**
-   * Get the osdu self-identity (SRN) of a data object.
-   *
-   * For EML 2.3+ objects the dedicated OSDURecordID element is preferred; for
-   * all versions it falls back to the Aliases[Authority="osdu"].Identifier
-   * carrier, keeping RESQML 2.0.1/2.2 objects working unchanged.
+   * Get the osdu alias
    *
    * @static
    * @param {IResqmlDataObject} dataObject
-   * @return {string|undefined} the osdu SRN if present
+   * @return {string|undefined} alias if exists
    * @memberof OSDUContext
    */
   public static osduAlias(dataObject: IResqmlDataObject): string | undefined {
@@ -410,13 +405,6 @@ export class OSDUContext {
       }
     } else {
       const o = dataObject as SimpleJson<Eml23.AbstractObject>;
-      // 2.3.0: prefer the dedicated, first-class self-identity element. It is
-      // String256 and holds the full partition-qualified SRN. Fall back to the
-      // osdu-authority alias for 2.0.1/2.2 objects that predate OSDURecordID.
-      const recordId = (o as { OSDURecordID?: string }).OSDURecordID;
-      if (recordId) {
-        return recordId;
-      }
       const al = o.Aliases?.find(a => a.Authority === "osdu");
       if (al && al.Identifier) {
         return al.Identifier;
@@ -440,6 +428,45 @@ export class OSDUContext {
     return alias ?? id;
   }
 
+  /** `partition:group--Entity:id[:version]` — the shape of a full OSDU record id. */
+  private static readonly RECORD_ID_PATTERN = /^[^:]+:[a-z-]+--[A-Za-z0-9]+:[^:]+(:\d*)?$/;
+
+  /**
+   * Record id named by an OSDU relationship reference. References (`WellboreID`,
+   * `WellID`, …) are written `id:` (any version) or `id:<version>` (pinned);
+   * the record identity is the `id` in both forms, so everything keyed on a
+   * master-data record (deterministic uuids, `osdu` aliases, Storage reads)
+   * goes through this normalisation. A bare `id` is returned unchanged.
+   */
+  public static recordIdOfReference(reference: string): string {
+    return reference.replace(/:\d*$/, "");
+  }
+
+  /**
+   * Build the OSDU record id of a data object.
+   *
+   * Identity rule (I1/I2): an `osdu` alias *is* the record — when it holds a
+   * full record id (`partition:group--Entity:id`) it is returned verbatim, so
+   * an aliased WITSML/RESQML object maps onto the existing master-data record
+   * instead of minting `partition:group--Entity:partition:group--Entity:id`.
+   * A bare alias (or no alias → the uuid) is prefixed with the given group
+   * and entity (`group--Entity`).
+   *
+   * @param partition data partition the record lives in
+   * @param groupEntity `master-data--Well`, `work-product-component--WellLog`, …
+   * @param uuid the object's uuid, used when there is no alias
+   * @param dataObject the object whose `Aliases` are consulted
+   */
+  public static osduRecordId(
+    partition: string,
+    groupEntity: string,
+    uuid: string,
+    dataObject: IResqmlDataObject
+  ): string {
+    const id = this.osduId(uuid, dataObject);
+    return this.RECORD_ID_PATTERN.test(id) ? id : `${partition}:${groupEntity}:${id}`;
+  }
+
   /**
    * Convert an ETP URI to an OSDU SRN
    *
@@ -457,16 +484,8 @@ export class OSDUContext {
     if (r === undefined) {
       return undefined;
     }
-    const kind = r?.osduKind(obj);
-
-    const id = OSDUContext.osduId(etp.uuid, obj);
-
-    const srn = r
-      ? `${this.partition}:${kind?.split(":")[2]}:${id}`
-      : undefined;
-    if (!srn) {
-      return undefined;
-    }
+    const groupEntity = r.osduKind(obj).split(":")[2];
+    const srn = OSDUContext.osduRecordId(this.partition, groupEntity, etp.uuid, obj);
     this.srnToUri.set(srn, uri);
     return srn;
   }
@@ -518,9 +537,7 @@ export class OSDUContext {
     // truth). Unlike Search, Storage has no index lag, so records written
     // moments earlier in the same build are reliably seen and not re-created.
     const found = await this.batchOsduRecordVersions(srn);
-    return srn.filter(
-      s => !found.has(s.endsWith(":") ? s.slice(0, -1) : s)
-    );
+    return srn.filter(s => !found.has(s.endsWith(":") ? s.slice(0, -1) : s));
   }
 
   /**
@@ -578,6 +595,27 @@ export class OSDUContext {
     const pending = this.getOSDUResourceVersionUncached(srn);
     this.osduVersionCache.set(key, pending);
     return pending;
+  }
+
+  /**
+   * Master-data minting rule (WellboreDdmsReplacement §9 I1 / UC-W3): the
+   * catalog owns master data. An object WITHOUT an `osdu` alias is RDDMS-born
+   * and its record id is minted from the uuid; once the catalog holds that
+   * record the converter must decline so a rebuild never re-mints or
+   * overwrites it. An ALIASED object *is* a catalog record: it is never
+   * declined here so the manifest reconciliation can merge `DDMSDatasets`
+   * into the stored record (or skip it when already linked).
+   *
+   * @return true when `id` was minted by RDDMS and already exists in Storage
+   */
+  public async isMintedRecordCatalogued(
+    dataObject: IResqmlDataObject,
+    id: string | undefined
+  ): Promise<boolean> {
+    if (!id || !this.bearer || OSDUContext.osduAlias(dataObject) !== undefined) {
+      return false;
+    }
+    return (await this.getOSDUResourceVersion(id)) !== undefined;
   }
 
   private async getOSDUResourceVersionUncached(
@@ -686,6 +724,26 @@ export class OSDUContext {
     path: string,
     init?: RequestInit
   ): Promise<T | undefined> {
+    const r = await this.fetchOSDUResponse<T>(path, init);
+    return r.status >= 200 && r.status < 300 ? r.body : undefined;
+  }
+
+  /**
+   * Fetch data in OSDU environment, keeping the HTTP outcome: `status` is the
+   * upstream status code (0 when the request itself failed) and `body` the
+   * parsed JSON of a 2xx answer. Lets callers tell "not found" from an
+   * unreachable or failing service; {@link fetchOSDU} is the lenient wrapper.
+   *
+   * @template T
+   * @param {string} path
+   * @param {RequestInit} [init] additional information
+   * @return {Promise<{ status: number; body?: T }>}
+   * @memberof OSDUContext
+   */
+  public async fetchOSDUResponse<T>(
+    path: string,
+    init?: RequestInit
+  ): Promise<{ status: number; body?: T }> {
     const headers: HeadersInit = {
       Authorization: `Bearer ${this.bearer}`,
       "data-partition-id": this.partition,
@@ -707,12 +765,12 @@ export class OSDUContext {
     return fetch(url, init)
       .then(async r => {
         if (r.status < 200 || r.status >= 300) {
-          return undefined;
+          return { status: r.status };
         }
-        return (await r.json()) as T;
+        return { status: r.status, body: (await r.json()) as T };
       })
       .catch(() => {
-        return undefined;
+        return { status: 0 };
       });
   }
 

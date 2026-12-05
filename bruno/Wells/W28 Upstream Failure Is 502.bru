@@ -1,0 +1,38 @@
+meta {
+  name: W28 Upstream Failure Is 502
+  type: http
+  seq: 28
+}
+
+put {
+  url: {{host}}/dataspaces/{{wellsDataspaceId}}/import/logs
+  body: json
+  auth: none
+}
+
+headers {
+  data-partition-id: {{data-partition-id}}
+  Authorization: Bearer {{access_token}}
+}
+
+body:json {
+  {
+    "id": "osdu:work-product-component--WellLog:SYNTH-LOG-500"
+  }
+}
+
+docs {
+  Non-functional: the stub answers 500 for SYNTH-LOG-500. The gateway reports a
+  502 naming the upstream status, never a 500 of its own, and stores nothing
+  (W30).
+}
+
+tests {
+  test("status is 502", function () {
+    expect(res.getStatus()).to.equal(502);
+  });
+
+  test("message names the upstream status", function () {
+    expect(JSON.stringify(res.getBody())).to.include("500");
+  });
+}

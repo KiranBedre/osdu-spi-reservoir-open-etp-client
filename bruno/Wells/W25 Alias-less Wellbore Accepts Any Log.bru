@@ -1,0 +1,41 @@
+meta {
+  name: W25 Alias-less Wellbore Accepts Any Log
+  type: http
+  seq: 25
+}
+
+put {
+  url: {{host}}/dataspaces/{{wellsDataspaceId}}/import/logs
+  body: json
+  auth: none
+}
+
+headers {
+  data-partition-id: {{data-partition-id}}
+  Authorization: Bearer {{access_token}}
+}
+
+body:json {
+  {
+    "id": "osdu:work-product-component--WellLog:SYNTH-LOG-OTHER",
+    "wellboreUuid": "{{wellsWellboreUuid}}"
+  }
+}
+
+docs {
+  T-W5.2 (UC-W5). The Wellbore from seq 3 has no osdu alias (RDDMS-born), so it
+  has no identity to contradict: the same SYNTH-LOG-OTHER attaches to it.
+}
+
+tests {
+  test("status is 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+
+  test("attached to the alias-less wellbore", function () {
+    const b = res.getBody();
+    expect(b.channelSetUuid).to.equal("061f00ed-4655-5801-b9f9-8968077bab1f");
+    expect(b.wellboreUuid).to.equal(bru.getVar("wellsWellboreUuid"));
+    expect(b.objectsStored).to.equal(1);
+  });
+}

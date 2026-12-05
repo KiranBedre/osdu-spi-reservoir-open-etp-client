@@ -1,0 +1,38 @@
+meta {
+  name: W23 Stub Saw No Anchor Lookups
+  type: http
+  seq: 23
+}
+
+get {
+  url: {{wdmsStubHost}}/_stub/calls
+  body: none
+  auth: none
+}
+
+headers {
+  data-partition-id: {{data-partition-id}}
+  Authorization: Bearer {{access_token}}
+}
+
+docs {
+  T-W1.7 oracle: the stub call log since W21 holds WellLog reads only (record +
+  bulk): no master-data lookup, neither a Storage record GET
+  (`/api/storage/v2/records/<id>`) nor a WDMS `/wellbores/` `/wells/` path.
+}
+
+tests {
+  test("status is 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+
+  test("no master-data anchor lookup", function () {
+    const calls = res.getBody();
+    const paths = calls.map(c => c.path);
+    expect(paths.length).to.be.above(0);
+    const anchorLookups = paths.filter(p =>
+      p.includes("/wellbores/") || p.includes("/wells/") || /\/api\/storage\/v2\/records\/(?!versions\/)/.test(p));
+    expect(anchorLookups).to.deep.equal([]);
+    expect(paths.filter(p => p.includes("/welllogs/")).length).to.be.above(0);
+  });
+}

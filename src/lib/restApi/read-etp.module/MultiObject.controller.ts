@@ -69,9 +69,9 @@ export class UrisDto {
     maxItems: 99999,
     maxLength: 2048,
     example: [
-      "eml:///dataspace('demo/Volve')/resqml20.obj_TriangulatedSetRepresentation(a3f31b20-c93a-4682-8f6c-71be087202a4)",
+      "eml:///dataspace('demo/drogon')/resqml20.obj_TriangulatedSetRepresentation(a3f31b20-c93a-4682-8f6c-71be087202a4)",
 
-      "eml:///dataspace('demo/Volve')/resqml20.obj_ContinuousProperty(1615d8d2-2a2d-482c-885e-14225b89e90c)"
+      "eml:///dataspace('demo/drogon')/resqml20.obj_ContinuousProperty(1615d8d2-2a2d-482c-885e-14225b89e90c)"
     ],
     pattern: patternString(uriPattern)
   })
@@ -99,7 +99,7 @@ export default class MultiObjectsReadAPI {
   @Post("get-content")
   @ApiOperation({
     summary: "Batch-fetch content of multiple objects.",
-    description: `Retrieve the full content of multiple data objects by URI in a single call. More efficient than individual GET requests when fetching several objects.\n\nReturns results in the same format as single-object GET (\`$format=json\` or \`$format=xml\`). Pass an array of ETP URIs in the request body.`,
+    description: `Retrieve the full content of multiple data objects by URI in a single call (one ETP GetDataObjects round trip). More efficient than individual GET requests when fetching several objects.\n\nReturns results in the same format as single-object GET (\`$format=json\` or \`$format=xml\`). Pass an array of ETP URIs in the request body.\n\nUse it when you already hold the URIs (from a listing or a graph walk). When you need to select the objects by type, content or link first, use \`POST /dataspaces/{dataspaceId}/query/resources/find\` with \`includeContent\`, which does both steps in one call.`,
     servers: swaggerServers
   })
   @ApiBody({

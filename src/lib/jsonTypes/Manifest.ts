@@ -4,7 +4,7 @@ import { Energistics, EtpUri, ResqmlClient, URI } from "../client/ResqmlClient";
 
 import type { IResqmlDataObject } from "../client/ResqmlClient";
 
-import logging from "../common/Logging";
+import logging, { sanitizeErrorForLog } from "../common/Logging";
 const logger = logging.getLogger("EtpClient");
 
 import {
@@ -31,6 +31,7 @@ import {
 import { isKnownPwlsProperty } from "./PwlsCurveCatalog";
 
 import { ErrorCode, EtpError } from "../common/EtpTypes";
+import { concurrency } from "../common/Util";
 
 /**
  * S4: Namespace UUID for deterministic dataspace → collaboration UUID mapping.
@@ -167,6 +168,71 @@ export const DEFAULT_INGEST_EXCLUDE_PATTERNS: string[] = [
   "witsml21.Log" // WITSML well logs -> WellLog; same rationale
 ];
 
+/**
+ * Friendly OSDU-ish "kind" shortnames accepted inside `excludePatterns`, each
+ * expanded to the underlying Energistics type-name wildcard patterns before
+ * filtering. Lets callers write `excludePatterns: ["wells","logs"]` instead of
+ * spelling out the raw ETP type patterns. Matching is case-insensitive; any
+ * token that is not a known alias passes through unchanged and is treated as a
+ * literal type pattern (so `["wells","*GridConnectionSet"]` works).
+ *
+ * The values match the Energistics `dataObjectType` (e.g. `witsml21.Well`,
+ * `resqml20.obj_ContinuousProperty`) that filtering sees at enumeration time -
+ * before OSDU conversion - which is why aliases resolve to ETP types, not OSDU
+ * kinds. `*` and `?` follow the same wildcard rules as raw patterns.
+ */
+export const EXCLUDE_ALIASES: Record<string, string[]> = {
+  wells: [
+    "witsml21.Well",
+    "witsml21.Wellbore",
+    "*WellboreInterpretation",
+    "*WellboreTrajectoryRepresentation",
+    "witsml21.Trajectory"
+  ],
+  wellbores: ["witsml21.Wellbore", "*WellboreInterpretation"],
+  logs: ["witsml21.Log", "*WellboreFrameRepresentation"],
+  markers: ["*WellboreMarkerFrameRepresentation"],
+  trajectories: ["*WellboreTrajectoryRepresentation", "witsml21.Trajectory"],
+  properties: [
+    "*ContinuousProperty",
+    "*DiscreteProperty",
+    "*CategoricalProperty"
+  ],
+  activities: ["*Activity", "*ActivityTemplate"],
+  grids: [
+    "*IjkGridRepresentation",
+    "*UnstructuredGridRepresentation",
+    "*GridConnectionSetRepresentation",
+    "*Grid2dRepresentation"
+  ],
+  seismic: ["*SeismicLatticeFeature", "*SeismicLineFeature"],
+  interpretations: ["*Interpretation"],
+  representations: ["*Representation"],
+  features: ["*Feature"]
+};
+
+/**
+ * Expand friendly kind aliases (e.g. `"wells"`) in an `excludePatterns` list to
+ * their underlying Energistics type patterns. Non-alias tokens pass through
+ * unchanged. Idempotent: expanded ETP patterns are never themselves aliases, so
+ * calling this twice is safe.
+ *
+ * @param {string[]} [patterns] Raw excludePatterns (may contain aliases).
+ * @return {string[] | undefined} Expanded pattern list, or the original value when empty/undefined.
+ */
+export function expandExcludeAliases(
+  patterns?: string[]
+): string[] | undefined {
+  if (!patterns || patterns.length === 0) return patterns;
+  const out: string[] = [];
+  for (const p of patterns) {
+    const alias = EXCLUDE_ALIASES[p.toLowerCase()];
+    if (alias) out.push(...alias);
+    else out.push(p);
+  }
+  return out;
+}
+
 /** Property type pattern for secondary filter matching */
 const PROPERTY_TYPE_PATTERN = /Property$/i;
 
@@ -179,7 +245,7 @@ const ALWAYS_INCLUDE_PATTERN = /Crs$/i;
 
 /**
  * Common reservoir-simulation property name abbreviations.
- * These are the short names used by Eclipse, OPM, tNavigator, etc.
+ * These are the short names used by OPM Flow, tNavigator, etc.
  * that don't appear in PWLS or OSDU PropertyType catalogs.
  */
 const RESSIM_PROPERTY_NAMES = new Set([
@@ -323,7 +389,7 @@ export function manifestFilterMatches(
 
   // Hard exclusions win over every inclusion rule below (except CRS above).
   if (excludePatterns && excludePatterns.length > 0) {
-    for (const p of compilePatterns(excludePatterns)) {
+    for (const p of compilePatterns(expandExcludeAliases(excludePatterns)!)) {
       if (dataObjectType.match(p)) return false;
     }
   }
@@ -445,7 +511,14 @@ export const estimateManifestInputCount = async (
  *   - "none": exclude all properties
  * @param {string[]} [excludePatterns] Optional type patterns that HARD-exclude matching
  *   types (e.g. DEFAULT_INGEST_EXCLUDE_PATTERNS to drop Activity records that would
- *   otherwise emit dangling references). CRS is always kept regardless.
+ *   otherwise emit dangling references). Accepts friendly kind aliases (e.g.
+ *   "wells", "logs", "properties" - see EXCLUDE_ALIASES). CRS is always kept regardless.
+ * @param {boolean} [followReferences] When true, explicitly-selected object URIs are
+ *   expanded to their full transitive dependency closure and every referenced object
+ *   is emitted as a first-class record (not just resolved for DOR/CRS purposes). The
+ *   pulled-in references still honour typePatterns/propertyFilter/excludePatterns
+ *   (CRS always kept); the originally-selected URIs are never filtered out. Has no
+ *   effect on whole-dataspace inputs (those already enumerate everything). Default false.
  * @return {Promise<Manifest>}
  */
 export const createManifest = async (
@@ -455,12 +528,14 @@ export const createManifest = async (
   typePatterns?: string[],
   maxManifestSize: number = 1000,
   propertyFilter: PropertyFilter = "canonical",
-  excludePatterns?: string[]
+  excludePatterns?: string[],
+  followReferences: boolean = false
 ): Promise<Manifest> => {
-  if (uris.length === 0) {
-    return Promise.reject("No URI provided");
-  }
+  let stage = "validating URIs";
   try {
+    if (uris.length === 0) {
+      throw new EtpError("No URI provided", ErrorCode.EINVALID_ARGUMENT);
+    }
     const tManifestStart = Date.now();
     // Per-build tally of ETP object types that never reach the manifest, so the
     // otherwise-silent "omit" filters produce an actionable list instead of a
@@ -496,18 +571,30 @@ export const createManifest = async (
     // falling back GenericRepresentation for unknown WPC types). This keeps the
     // default build path free of every schema-service round-trip.
     if (context.schemaCompat === true) {
+      stage = "resolving schema versions";
       try {
         await ensureSchemaVersions(osduUrl, context.bearer, context.partition);
-      } catch {
-        // Keep the static fallback table if resolution fails.
+      } catch (error) {
+        logger.warn({
+          message:
+            "Schema resolution failed; keeping the static fallback table",
+          stage,
+          error: sanitizeErrorForLog(error)
+        });
       }
     }
+    stage = "registering DMS";
     try {
       await registerDMS(context);
-    } catch {
-      // Ignore registration errors - continue without DMS registration
+    } catch (error) {
+      logger.warn({
+        message: "DMS registration failed; continuing without registration",
+        stage,
+        error: sanitizeErrorForLog(error)
+      });
     }
     logger.info(`[perf] registerDMS: ${Date.now() - tManifestStart}ms`);
+    stage = "resolving dataspaces";
     const manifests: Manifest = {
       // $schema:
       //   "https://community.opengroup.org/osdu/data/data-definitions/-/raw/master/Generated/manifest/Manifest.1.0.0.json",
@@ -547,6 +634,57 @@ export const createManifest = async (
       }
     }
 
+    // followReferences: expand the explicitly-selected objects to their full
+    // transitive dependency closure so every referenced object is emitted as a
+    // first-class record, not merely resolved for DOR/CRS purposes. The pulled-in
+    // references are still subject to typePatterns/propertyFilter/excludePatterns
+    // (CRS is always kept); the originally-selected URIs stay unfiltered. Skipped
+    // for whole-dataspace inputs, which already enumerate every object.
+    if (followReferences) {
+      stage = "resolving reference closure";
+      const explicitObjectUris = [...allUris].filter(
+        u => new EtpUri(u).uuid !== ""
+      );
+      if (explicitObjectUris.length > 0) {
+        const closure = new Map<URI, IResqmlDataObject>();
+        try {
+          await client.getResolvedObjects(explicitObjectUris, closure, false);
+        } catch (e: any) {
+          logger.warn(
+            `followReferences: closure resolution failed - ${e?.message ?? e}`
+          );
+        }
+        let added = 0;
+        for (const [u, o] of closure) {
+          if (allUris.has(u)) continue;
+          const eu = new EtpUri(u);
+          if (eu.uuid === "") continue;
+          const name = (o as any)?.Citation?.Title ?? "";
+          if (
+            manifestFilterMatches(
+              eu.dataObjectType,
+              name,
+              typePatterns,
+              propertyFilter,
+              excludePatterns
+            )
+          ) {
+            allUris.add(u);
+            // Seed the DOR cache so downstream conversion reuses this fetch
+            // instead of issuing another ETP getObjects round-trip.
+            if (o && !context.uriToObject.has(u)) {
+              context.uriToObject.set(u, o);
+            }
+            added++;
+          }
+        }
+        logger.info(
+          `followReferences: added ${added} referenced object(s) to manifest (closure size=${closure.size})`
+        );
+      }
+    }
+
+    stage = "resolving dataspaces";
     for (const uri of allUris) {
       const etpUri = new EtpUri(uri);
 
@@ -596,7 +734,7 @@ export const createManifest = async (
     }
 
     if (manifests.Data === undefined) {
-      return Promise.reject("Manifest creation failed");
+      throw new Error(`Manifest Data is missing for ${uris.length} input URIs`);
     }
 
     // S4: Auto-map dataspace UUID → x-collaboration header when not explicitly provided.
@@ -622,6 +760,7 @@ export const createManifest = async (
     manifests.Data.WorkProductComponents = [];
     manifests.MasterData = [];
 
+    stage = "assembling dataspace manifests";
     // S5: Emit a CollaborationProject master-data record per dataspace.
     // Maps each ETP dataspace to an OSDU CollaborationProject (SOE namespace).
     // Uses idempotent upsert: checks existing version in OSDU and bumps version
@@ -668,12 +807,14 @@ export const createManifest = async (
       dataspaceObjects[etpUri.dataSpace].push(uri);
     }
 
+    stage = "resolving objects";
     // Get objects infos
     const objects: Map<URI, IResqmlDataObject> = new Map<
       URI,
       IResqmlDataObject
     >();
     for (const dataspace in dataspaceObjects) {
+      stage = "resolving objects";
       const tmpUris = [...dataspaceObjects[dataspace]];
       const resolvedObjects: (IResqmlDataObject | null)[] = [];
 
@@ -689,7 +830,7 @@ export const createManifest = async (
       // For large models (e.g. demo/Volve, ~3300 objects => ~67 batches) the
       // previous one-at-a-time loop serialised that latency and dominated the
       // whole build; running ~8 in flight collapses it into a handful of waves.
-      const FETCH_CONCURRENCY = 8;
+      const FETCH_CONCURRENCY = concurrency.list;
       const fetchBatches: string[][] = [];
       for (let i = 0; i < tmpUris.length; i += BATCH_SIZE) {
         fetchBatches.push(tmpUris.slice(i, i + BATCH_SIZE));
@@ -728,12 +869,13 @@ export const createManifest = async (
             for (let i = 0; i < arr.length; i++) {
               resolvedObjects.push(arr[i]);
             }
-          } catch (e: any) {
-            logger.error(
-              `getResolvedObjects failed for batch: ${batch
-                .map(u => u.substring(u.lastIndexOf("/") + 1))
-                .join(", ")} - ${e?.message ?? e}`
-            );
+          } catch (error) {
+            logger.error({
+              message: "Object resolution failed; skipping batch",
+              stage: "resolving objects",
+              objectUris: batch,
+              error: sanitizeErrorForLog(error)
+            });
           }
         }
       };
@@ -818,7 +960,7 @@ export const createManifest = async (
               IResqmlDataObject
             >();
             const IDX_BATCH = 50;
-            const IDX_CONCURRENCY = 8;
+            const IDX_CONCURRENCY = concurrency.index;
             const idxBatches: string[][] = [];
             for (let i = 0; i < propUris.length; i += IDX_BATCH) {
               idxBatches.push(propUris.slice(i, i + IDX_BATCH));
@@ -906,17 +1048,14 @@ export const createManifest = async (
       }
 
       const tConvert = Date.now();
+      stage = "processing objects";
       // Convert objects with bounded concurrency. Each conversion is dominated
       // by independent network round-trips (ETP object/array fetches and OSDU
       // Storage existence checks); running them strictly serially serialises
       // that latency. Node is single-threaded, so overlapping the awaits is
       // safe for the synchronous Map/Set mutations on the shared context while
       // still cutting wall-clock time dramatically on large models.
-      // 32-way: profiling large models (e.g. demo/Volve) showed the build is
-      // dominated by independent ETP getObjects/getDataArray round-trip LATENCY
-      // rather than CPU, so raising the number of in-flight requests on the
-      // multiplexed ETP session hides more of that latency.
-      const CONVERT_CONCURRENCY = 32;
+      const CONVERT_CONCURRENCY = concurrency.convert;
       // Precompile the exclude patterns once so the per-property
       // supporting-representation check below is a cheap regex test rather than
       // a recompile per object. Empty/undefined -> no suppression.
@@ -962,7 +1101,7 @@ export const createManifest = async (
             const targetType = new EtpUri(target).dataObjectType;
             if (
               targetType &&
-              compiledExcludeForSupport.some((p) => targetType.match(p))
+              compiledExcludeForSupport.some(p => targetType.match(p))
             ) {
               supportExcluded = true;
               break;
@@ -986,21 +1125,28 @@ export const createManifest = async (
         let res: OSDUResourceType | undefined;
         try {
           const tObj = Date.now();
-          res = await c.convert(etpUri.uri, resolvedObjects[i], context, client);
+          res = await c.convert(
+            etpUri.uri,
+            resolvedObjects[i],
+            context,
+            client
+          );
           const convertMs = Date.now() - tObj;
           if (convertMs > 200) {
             logger.warn(
               `[perf] Slow converter: ${etpUri.dataObjectType} took ${convertMs}ms`
             );
           }
-        } catch (convErr: any) {
+        } catch (convErr) {
           // No record produced. Count and warn (loudly) instead of dropping
           // silently, so a systemic convert-time failure is diagnosable.
           bumpSkip(convertFailed, etpUri.dataObjectType);
-          logger.warn(
-            `[convert] Converter threw for ${etpUri.dataObjectType} (${resObj.Uuid}); no record produced: ${convErr?.message ?? convErr
-            }`
-          );
+          logger.warn({
+            message: "Object conversion failed; no record produced",
+            stage: "processing object",
+            objectUri: etpUri.uri,
+            error: sanitizeErrorForLog(convErr)
+          });
           return;
         }
         if (res === undefined) {
@@ -1032,8 +1178,8 @@ export const createManifest = async (
           }
         } catch (kindErr: any) {
           logger.warn(
-            `[enrich] Kind resolution failed for ${etpUri.dataObjectType} (${resObj.Uuid}); keeping converter default kind: ${kindErr?.message ?? kindErr
-            }`
+            `[enrich] Kind resolution failed for ${etpUri.dataObjectType} (${resObj.Uuid
+            }); keeping converter default kind: ${kindErr?.message ?? kindErr}`
           );
         }
 
@@ -1091,7 +1237,8 @@ export const createManifest = async (
             }
           } catch (osduErr: any) {
             logger.warn(
-              `[enrich] OSDU reconciliation failed for ${res.id}; emitting freshly converted record: ${osduErr?.message ?? osduErr
+              `[enrich] OSDU reconciliation failed for ${res.id
+              }; emitting freshly converted record: ${osduErr?.message ?? osduErr
               }`
             );
           }
@@ -1123,13 +1270,16 @@ export const createManifest = async (
       );
     }
 
+    stage = "assembling manifest records";
     // A3: Auto-generate lineage Activity record for this manifest build.
     // Suppressed when the caller excludes the Activity type (e.g. auto-ingest
     // defaults to excluding "*Activity"), keeping the manifest consistent with
     // the requested filter instead of injecting a synthetic Activity.
     const lineageSuppressed =
       !!excludePatterns?.length &&
-      compilePatterns(excludePatterns).some(p => "Activity".match(p));
+      compilePatterns(expandExcludeAliases(excludePatterns)!).some(p =>
+        "Activity".match(p)
+      );
     if (
       context.created.size > 0 &&
       context.generateLineageActivity !== false &&
@@ -1198,6 +1348,7 @@ export const createManifest = async (
       generatedSrn.set(k, v);
     });
 
+    stage = "resolving references";
     // Find referenced objects not currently part of the manifest and not already in OSDU
     let missingSrn: string[] = Array.from(context.srnToUri.keys()).filter(
       k => generatedSrn.get(k) === undefined
@@ -1253,7 +1404,7 @@ export const createManifest = async (
         //    Well/log-heavy dataspace can need ~20+ batches per wave, and the
         //    old sequential loop paid every ETP round-trip end to end.
         const FETCH_BATCH = 50;
-        const FETCH_CONCURRENCY = 16;
+        const FETCH_CONCURRENCY = concurrency.fetch;
         if (toResolve.length > 0) {
           const t0 = Date.now();
           const batches: string[][] = [];
@@ -1267,12 +1418,17 @@ export const createManifest = async (
               try {
                 await client.getResolvedObjects(batchUris, objects, false);
               } catch (e: any) {
-                logger.warn(`[perf] Batch ETP fetch failed: ${e?.message ?? e}`);
+                logger.warn(
+                  `[perf] Batch ETP fetch failed: ${e?.message ?? e}`
+                );
               }
             }
           };
           await Promise.all(
-            Array.from({ length: Math.min(FETCH_CONCURRENCY, batches.length) }, () => worker())
+            Array.from(
+              { length: Math.min(FETCH_CONCURRENCY, batches.length) },
+              () => worker()
+            )
           );
           logger.info(
             `[perf] Fetched ${toResolve.length} objects in ${Date.now() - t0}ms`
@@ -1350,8 +1506,6 @@ export const createManifest = async (
 
         // Convert the missing refs with bounded concurrency, overlapping the
         // per-object OSDU existence checks the same way the primary loop does.
-        // Matches the primary loop's 32-way width: reference resolution is the
-        // same latency-bound ETP round-trip workload.
         const REF_CONCURRENCY = 32;
         let refIndex = 0;
         const refWorker = async (): Promise<void> => {
@@ -1499,6 +1653,7 @@ export const createManifest = async (
       }
     }
 
+    stage = "resolving record versions";
     // Batch-check existing versions (O(N/20) queries instead of O(N))
     const allIds = Array.from(generatedSrn.keys());
     const versions = await context.getVersions(allIds);
@@ -1509,6 +1664,7 @@ export const createManifest = async (
       }
     }
 
+    stage = "resolving reference data";
     // Process missing reference data
     const missing = Array.from(context.srnToUri.keys()).filter(
       k => generatedSrn.get(k) === undefined
@@ -1544,6 +1700,7 @@ export const createManifest = async (
       });
     }
 
+    stage = "finalizing manifest";
     // Final target-compatibility pass. Some records carry a schema kind that
     // bypasses getKind() - master-data side-records (e.g. BoundaryFeature) and
     // reference-data records built via buildReference() hardcode their version.
@@ -1817,9 +1974,9 @@ export const createManifest = async (
           // suppressed) so the WorkProduct-centric DAG ingestion stays consistent.
           if (manifests.Data?.WorkProduct?.data) {
             manifests.Data.WorkProduct.data.Components =
-              manifests.Data.WorkProductComponents
-                .filter(rec => typeof (rec as { id?: unknown }).id === "string")
-                .map(rec => `${(rec as { id: string }).id}:`);
+              manifests.Data.WorkProductComponents.filter(
+                rec => typeof (rec as { id?: unknown }).id === "string"
+              ).map(rec => `${(rec as { id: string }).id}:`);
           }
         }
         schemaCompatDiag = {
@@ -1861,7 +2018,9 @@ export const createManifest = async (
         `converter-skipped=${sumMap(skippedConverterUndefined)} [${fmtMap(
           skippedConverterUndefined
         )}] ` +
-        `convert-failed=${sumMap(convertFailed)} [${fmtMap(convertFailed)}] ` +
+        `convert-failed=${sumMap(convertFailed)} [${fmtMap(
+          convertFailed
+        )}] ` +
         `excluded-support=${sumMap(suppressedExcludedSupport)} [${fmtMap(
           suppressedExcludedSupport
         )}]`
@@ -1952,8 +2111,8 @@ export const createManifest = async (
       });
       if (dedupedWpcs.length !== originalCount) {
         logger.warn(
-          `[dedup] Dropped ${originalCount -
-          dedupedWpcs.length} duplicate WorkProductComponent id(s) from manifest`
+          `[dedup] Dropped ${originalCount - dedupedWpcs.length
+          } duplicate WorkProductComponent id(s) from manifest`
         );
         manifests.Data.WorkProductComponents = dedupedWpcs;
         if (manifests.Data?.WorkProduct?.data) {
@@ -1964,6 +2123,7 @@ export const createManifest = async (
       }
     }
 
+    stage = "validating manifest size";
     // Compute the size in MB of the json representation of manifests
     const size = Buffer.byteLength(JSON.stringify(manifests)) / 1024 / 1024;
     if (size > maxManifestSize) {
@@ -1987,14 +2147,28 @@ export const createManifest = async (
       writable: false
     });
     return manifests;
-  } catch (err: any) {
-    logger.error("Manifest creation failed:", err?.message || err);
-    logger.error("Stack:", err?.stack);
-    return Promise.reject(
-      new EtpError(
-        "Manifest creation failed: " + (err?.message || "unknown"),
-        ErrorCode.EINVALID_STATE
-      )
-    );
+  } catch (error) {
+    const diagnostic = sanitizeErrorForLog(error);
+    logger.error({
+      message: "Manifest creation failed",
+      stage,
+      error: diagnostic
+    });
+    if (
+      error instanceof EtpError ||
+      (typeof error === "object" &&
+        error !== null &&
+        "code" in error &&
+        typeof error.code === "number")
+    ) {
+      throw error;
+    }
+    const detail =
+      typeof diagnostic.message === "string" && diagnostic.message.length > 0
+        ? diagnostic.message
+        : "Unknown error";
+    throw new Error(`Manifest creation failed while ${stage}: ${detail}`, {
+      cause: error
+    });
   }
 };

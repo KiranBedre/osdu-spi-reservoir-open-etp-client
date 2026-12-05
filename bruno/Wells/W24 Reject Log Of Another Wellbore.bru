@@ -1,0 +1,42 @@
+meta {
+  name: W24 Reject Log Of Another Wellbore
+  type: http
+  seq: 24
+}
+
+put {
+  url: {{host}}/dataspaces/{{wellsDataspaceId}}/import/logs
+  body: json
+  auth: none
+}
+
+headers {
+  data-partition-id: {{data-partition-id}}
+  Authorization: Bearer {{access_token}}
+}
+
+body:json {
+  {
+    "id": "osdu:work-product-component--WellLog:SYNTH-LOG-OTHER",
+    "wellboreUuid": "66d11b1c-baae-5369-ab19-c8c78ce327b2"
+  }
+}
+
+docs {
+  T-W5.1 (UC-W5). SYNTH-LOG-OTHER belongs to osdu:master-data--Wellbore:OTHER;
+  attaching it to the stored Wellbore that IS osdu:master-data--
+  Wellbore:SYNTH-1-B would silently re-parent the log, so the gateway answers
+  400 naming both ids and stores nothing (W30 counts).
+}
+
+tests {
+  test("status is 400", function () {
+    expect(res.getStatus()).to.equal(400);
+  });
+
+  test("message names both wellbore identities", function () {
+    const msg = JSON.stringify(res.getBody());
+    expect(msg).to.include("osdu:master-data--Wellbore:OTHER");
+    expect(msg).to.include("osdu:master-data--Wellbore:SYNTH-1-B");
+  });
+}
