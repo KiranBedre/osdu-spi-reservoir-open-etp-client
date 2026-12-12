@@ -1,0 +1,40 @@
+meta {
+  name: Bind Trusted Rejects Uncatalogued
+  type: http
+  seq: 6
+}
+
+post {
+  url: {{host}}/dataspaces/{{seededDataspaceId}}/collaboration
+  body: json
+  auth: none
+}
+
+headers {
+  data-partition-id: {{data-partition-id}}
+  Authorization: Bearer {{access_token}}
+}
+
+body:json {
+  {}
+}
+
+script:pre-request {
+  req.setBody({ membership: "trusted", uris: [bru.getVar("collabUri")] });
+}
+
+docs {
+  membership=trusted assigns records that already exist in the system of
+  record. The object is only WIP so far (not visible in the shared scope), so
+  the route answers 412 and names the missing ids (nothing is written).
+}
+
+tests {
+  test("status is 412 listing the missing records", function () {
+    expect(res.getStatus()).to.equal(412);
+    const b = res.getBody();
+    expect(b.message).to.match(/not in the OSDU catalog/);
+    expect(b.details.missing).to.be.an("array").that.is.not.empty;
+    bru.setVar("collabMissing", JSON.stringify(b.details.missing));
+  });
+}

@@ -1,0 +1,39 @@
+meta {
+  name: Unlock Clone Source While Clone Exists
+  type: http
+  seq: 5
+}
+
+delete {
+  url: {{host}}/dataspaces/{{testDataspaceId}}/lock
+  body: none
+  auth: none
+}
+
+headers {
+  data-partition-id: {{data-partition-id}}
+  Authorization: Bearer {{access_token}}
+}
+
+docs {
+  Store diagnostics (open-etp-server !617): while the clone of seq 4 exists
+  the source stays locked because the clone shares its arrays by reference.
+  The refusal is EINVALID_ARGUMENT (400) and the reason names the clone(s)
+  that pin the lock, instead of the former generic "it is referenced by
+  another space".
+}
+
+tests {
+  test("status is 400", function () {
+    expect(res.getStatus()).to.equal(400);
+  });
+
+  test("description names the source and the clone pinning the lock", function () {
+    const d = res.getBody().description;
+    const src = bru.getEnvVar("testDataspaceIdRaw");
+    const clone = bru.getVar("cloneDataspaceIdRaw");
+    expect(d).to.be.a("string");
+    expect(d).to.include("Cannot unlock space {" + src + "}: it is the by-reference source of cloned dataspace(s) [" + clone + "]");
+    expect(d).to.include("delete those clones");
+  });
+}

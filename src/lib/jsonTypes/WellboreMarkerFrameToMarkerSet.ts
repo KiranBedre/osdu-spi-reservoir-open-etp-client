@@ -18,6 +18,7 @@ import { ResqmlClient } from "../client/ResqmlClient";
 import type { SimpleJson } from "../mlTypes/XmlJsonUtil";
 
 import { OSDUContext } from "./OsduContext";
+import { wellboreMasterSrnFromDor } from "./MasterDataWellbore";
 import {
   ResqmlWorkProductComponent,
   ResqmlResource,
@@ -71,15 +72,12 @@ export class WellboreMarkerFrameToMarkerSetOSDU extends ResqmlWorkProductCompone
     }
 
     // Resolve wellbore reference (RepresentedInterpretation -> WellboreInterpretation)
-    let wellboreSrn: string | undefined;
-    if (xml.RepresentedInterpretation) {
-      wellboreSrn = await ResqmlResource.dorToSrn(
-        ReservoirDMSUrl,
-        xml.RepresentedInterpretation,
-        client,
-        context
-      );
-    }
+    const wellboreSrn = await wellboreMasterSrnFromDor(
+      ReservoirDMSUrl,
+      xml.RepresentedInterpretation,
+      client,
+      context
+    );
 
     // Read the parallel NodeMd array (one value per marker, by index).
     const mdValues = await this.readNodeMd(ReservoirDMSUrl, xml, client);

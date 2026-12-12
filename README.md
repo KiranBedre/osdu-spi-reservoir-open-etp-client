@@ -73,13 +73,44 @@ Interactive Swagger UI at the configured root path. Includes full endpoint descr
 | **Transactions** | Start, commit, rollback                                                   |
 | **EPC Upload**   | Upload EPC + H5 file pair with auto-transaction and diagnostics           |
 | **Manifest**     | OSDU manifest generation from ETP dataspaces                              |
+| **Collaboration**| Bind a dataspace to an OSDU (PWS) collaboration project; add objects as trusted or WIP members |
 | **Wells**        | Cross-dataspace well search with hierarchy resolution                     |
 | **WITSML**       | Store/query WITSML 2.1 and 1.4.1 XML objects                              |
 | **PWLS**         | Curve mnemonic resolution and validation                                  |
 
+#### Transaction authorization
+
+Transaction reuse, commit and rollback authenticate the incoming credentials with
+a fresh, non-pooled backend ETP session before using the retained transaction.
+Ordinary non-transaction requests can still use the session pool. Callers must
+match the creating principal, issuer and data partition. JWT renewal is supported:
+identity uses issuer + tenant/object IDs when an object ID is present, otherwise
+issuer + subject (including tokens with a tenant hint but no object ID).
+Basic authentication compares the credential without scheme casing or separator
+whitespace; opaque bearer credentials require an exact match.
+Malformed JWT identity claims are rejected rather than treated as opaque
+credentials. Transaction ownership checks return HTTP 401 for missing credentials,
+invalid identity claims or backend authentication rejection, and HTTP 403 for
+authenticated ownership mismatches. Existing shared authorization-header validation,
+route guards, dataspace checks and automatic timeout rollback remain unchanged.
+
+#### Manifest failure diagnostics
+
+Unexpected fatal manifest-build failures include the failing stage and underlying error
+message. Existing ETP errors retain their HTTP status mapping; unexpected
+failures return HTTP 500, and empty input returns HTTP 400. Server logs retain
+the original error name and stack without serializing attached request or
+authentication objects. Stack traces are not returned in HTTP responses.
+
+DMS registration, object-batch resolution, and individual object-conversion
+failures remain best-effort. Their diagnostic logs include sanitized error
+details and identify the affected ETP object URIs where applicable.
+Synchronous requests and asynchronous build jobs
+use the same diagnostic logging.
+
 ### GraphQL API
 
-Available at `/graphql` (with Playground in development mode). Same data as REST with field-level selection and DataLoader batching.
+Available at `POST {base path}/graphql` (e.g. `/Reservoir/v2/graphql`, `/api/reservoir-ddms/v2/graphql`; Playground in development mode) - the same base path as the REST routes, so it is reachable through the same ingress and documented in the OpenAPI spec. The bare `/graphql` is kept as an alias for standalone deployments. Same data as REST with field-level selection and DataLoader batching.
 
 Query types: `dataspaces`, `resources`, `graph`, `objectContent`, `arrayMetadata`.
 
@@ -155,9 +186,9 @@ npm run docker:compose:start    # OpenETPServer + PostgreSQL
 npm run start                   # REST API against Docker ETP server
 ```
 
-### Azure (AKS)
+### OSDU CIMPL (Kubernetes)
 
-See [devops/azure/README.md](devops/azure/README.md) for Helm chart and Azure DevOps pipeline setup.
+Helm chart and deploy jobs live in [devops/core-plus/](devops/core-plus/deploy/README.md); the Azure and GC pipelines were removed (#254).
 
 ### Production notes
 
@@ -184,7 +215,7 @@ All protocols are **auto-negotiated** at session open. Unsupported endpoints ret
 | Transaction      | 18  | Start/commit/rollback                                        |
 | Dataspace        | 24  | Create/delete/lock dataspaces                                |
 | SupportedTypes   | 25  | Type enumeration                                             |
-| StoreQuery       | 14  | FindDataObjects with content → `POST /query/objects/find`    |
+| StoreQuery       | 14  | FindDataObjects with content → `POST /query/resources/find` (`includeContent`)    |
 
 ---
 
@@ -203,18 +234,36 @@ npm run test:single pattern1              # sequential, no coverage (debugging)
 Require a running ETP server:
 
 ```sh
-npm run test:integration                  # TestClient + TestProtocols + TestWitsmlQuery
+npm run test:integration                  # TestClient + TestWitsmlQuery (live ETP server; ignored by `npm test`)
 ```
 
 ### Bruno API tests
 
-The `bruno/` folder contains a [Bruno](https://www.usebruno.com/) collection for REST API testing. Environments: Local, Azure, CI.
+The `bruno/` folder contains a [Bruno](https://www.usebruno.com/) collection covering every REST route; it is the CI gate (`bruno-integration-test`) and runs identically against the local compose stack. See [bruno/README.md](bruno/README.md) for the dataspace contract, capability-driven tests and the fixture.
 
 ```sh
-npx bru run bruno/ --env Local            # headless CLI run
+export BRU_ENV="--env CI --env-var access_token=<jwt> --env-var RESERVOIR_DDMS_HOST=http://localhost:8003/Reservoir/v2 \
+  --env-var graphqlHost=http://localhost:8003/Reservoir/v2/graphql --env-var DATA_PARTITION_ID=osdu --env-var ENTITLEMENTS_DOMAIN=example.com"
+devops/scripts/run-bruno-suites.sh reports              # all folders, one bru run, per-folder summary
+devops/scripts/run-bruno-suites.sh reports _Setup Drogon _Cleanup
 ```
 
-Manual workflow: run `_Setup/` requests → test individual endpoints → run `_Cleanup/`.
+Manual workflow (GUI): run `_Setup/` → any folder → `_Cleanup/`.
+
+### Postman collection
+
+`RDDMS_M28.postman_collection.json` is the equivalent collection for Postman users and the `postman-integration-test` CI job:
+
+```sh
+npx newman run RDDMS_M28.postman_collection.json --working-dir . \
+  --global-var RDDMS_URL=http://localhost:8003/Reservoir/v2 --global-var graphql_url=http://localhost:8003/Reservoir/v2/graphql \
+  --global-var access_token=<jwt> --global-var data-partition-id=osdu
+```
+
+Against an OSDU deployment (CIMPL, ADME, ...) import `RDDMS_M28_CIMPL_Preship.postman_environment.sample.json`, set `RDDMS_URL` (`https://<host>/api/reservoir-ddms/v2`), `data-partition-id`, `domain` and a bearer token, then run the folders **in order** with the Collection Runner (`00 Auth` → `01 Health` → `02 Dataspaces` → `03 Write` → ...). Request bodies such as `{{create_ds_body}}`, `{{resources_body}}` and `{{arrays_body}}` are generated by the pre-request script of the same request (fresh UUIDs per run): the editor shows the placeholder, the value exists only once that request has been sent.
+
+- **`D2 Create Test Dataspace` → 403 `Could not register dataspace`**: the store registers the dataspace with OSDU and that step failed. Either the legal tag (`<data-partition-id>-RDDMS-Legal-Tag`, override with `defaultLegalTag`) does not exist in the partition — `D1` creates it when `LEGAL_URL` is set (derived from `RDDMS_URL` as `<host>/api/legal/v1`) — or the caller is not a member of the `owners` ACL group `data.default.owners@<partition><domain>`. Membership of `service.reservoir-dms.viewers|owners` alone is not sufficient. The test output prints the server description.
+- **Files** (`D6 Upload EPC`, `DR02 Drogon Upload`): the form parts read `{{epc_file_path}}` / `{{h5_file_path}}` (sample environment: `data/Demo_Drogon.epc`, `data/drogon_small.h5`). newman resolves them against `--working-dir`; the Postman GUI against *Settings → General → Working directory* (Windows default `C:\Users\<you>\Postman\files`) — copy `data/` there, or use absolute paths with *Allow reading files outside working directory* enabled.
 
 ### Local ETP Server (Docker)
 
@@ -245,6 +294,37 @@ Manifest builder resolves OSDU kind versions at startup:
 2. **Static fallback** - built-in `FALLBACK_KINDS` map (aligned with [data-definitions master](https://community.opengroup.org/osdu/data/data-definitions/-/tree/master/E-R)) if service unavailable
 
 No configuration needed - adapts automatically to the target platform.
+
+### Catalog ingestion (manifest build & ingest)
+
+Two entry points share one ingestion path (`ingestManifest`: kind remap to a
+registered schema, schema guard, ACL/legal from the dataspace `CustomData`):
+
+- `PUT /dataspaces/{id}/epc?autoIngest=<mode>` - ingest the EPC, then build and push its manifest.
+- `POST /manifests/build` `{uris, ..., ingest: <mode>, registerMissingSchemas?}` - build (and push) an
+  exact manifest; works with `async: true` (result in the job `catalogIngestion`).
+
+`<mode>`: `true`/`"workflow"` (default) submits the manifest to the `Osdu_ingest`
+workflow (full OSDU QC: schema, referential integrity, entitlements; poll
+`catalogIngestion.workflowRunId` on the Workflow Service); `"records"` PUTs the
+records to Storage directly (schema-only QC, synchronous). `registerMissingSchemas`
+registers kinds without a schema from `RDMS_SCHEMA_DIR` before pushing; kinds that
+still have no schema are skipped and reported under `catalogIngestion.unsupportedKinds`.
+The Airflow DAGs in `devops/osdu/dags/` (`Rddms_pipeline`, `Osdu_ingest_rddms`)
+drive the same routes.
+
+### Collaboration projects (OSDU PWS)
+
+Nothing is tagged with a collaboration implicitly. `POST /dataspaces/{id}/collaboration`
+`{project?, uris?, membership: "trusted" | "wip"}` resolves or creates the
+`master-data--CollaborationProject` of a dataspace in the Project-and-Workflow
+service (`RDMS_OSDU_URL` + `/api/pws/v1`) and either assigns already-catalogued
+records to it (`trusted`) or ingests the objects under the project namespace
+(`wip`, Storage `x-collaboration: id=<Namespace>,application=rddms`).
+`GET /dataspaces/{id}/collaboration` lists the project with its trusted and WIP
+members. `x-collaboration` can also be passed explicitly on `POST /manifests/build`
+and EPC upload auto-ingest; it is only forwarded on collaboration-scoped calls
+(own-record writes/lookups), never on reference-data reads.
 
 ---
 

@@ -1,0 +1,41 @@
+meta {
+  name: W14 Import Pinned Version 1
+  type: http
+  seq: 14
+}
+
+put {
+  url: {{host}}/dataspaces/{{wellsDataspaceId}}/import/logs
+  body: json
+  auth: none
+}
+
+headers {
+  data-partition-id: {{data-partition-id}}
+  Authorization: Bearer {{access_token}}
+}
+
+body:json {
+  {
+    "id": "osdu:work-product-component--WellLog:SYNTH-LOG-X",
+    "version": 1
+  }
+}
+
+docs {
+  T-W2.2 (UC-W2). Pinning version=1 fetches record AND bulk at /versions/1: same
+  ChannelSet uuid (identity is the record id), provenance says v1. The stub's v1
+  differs from v2 only in GR row 7 (999.5 in v2).
+}
+
+tests {
+  test("status is 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+
+  test("pinned version keeps identity, reports v1", function () {
+    const b = res.getBody();
+    expect(b.channelSetUuid).to.equal("9629c69f-47f0-533d-941e-93728dabf5de");
+    expect(b.source.version).to.equal(1);
+  });
+}

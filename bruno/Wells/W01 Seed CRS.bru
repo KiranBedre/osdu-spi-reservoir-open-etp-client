@@ -1,0 +1,70 @@
+meta {
+  name: W01 Seed CRS
+  type: http
+  seq: 1
+}
+
+put {
+  url: {{host}}/dataspaces/{{wellsDataspaceId}}/resources
+  body: json
+  auth: none
+}
+
+headers {
+  data-partition-id: {{data-partition-id}}
+  Authorization: Bearer {{access_token}}
+}
+
+script:pre-request {
+  function uuid() {
+    return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function(c) {
+      var r = Math.random() * 16 | 0;
+      var v = c === 'x' ? r : (r & 0x3 | 0x8);
+      return v.toString(16);
+    });
+  }
+  var crs = uuid();
+  bru.setVar("seedCrsUuid", crs);
+  req.setBody([
+    {
+      "$type": "resqml20.obj_LocalDepth3dCrs",
+      "SchemaVersion": "2.0",
+      "Uuid": crs,
+      "Citation": {
+        "Title": "Wells Local CRS",
+        "Originator": "RDDMS-CI",
+        "Creation": "2026-01-01T00:00:00Z",
+        "Format": "rddms-sdk"
+      },
+      "XOffset": 0,
+      "YOffset": 0,
+      "ZOffset": 0,
+      "ArealRotation": { "_": 0, "$type": "eml20.PlaneAngleMeasure", "Uom": "dega" },
+      "ProjectedAxisOrder": "easting northing",
+      "ProjectedUom": "m",
+      "VerticalUom": "m",
+      "ZIncreasingDownward": true,
+      "VerticalCrs": { "$type": "eml20.VerticalUnknownCrs", "Unknown": "unknown" },
+      "ProjectedCrs": { "$type": "eml20.ProjectedUnknownCrs", "Unknown": "WKT" }
+    }
+  ]);
+}
+
+docs {
+  Wells folder prerequisite (2/2). Stores the LocalDepth3dCrs that the
+  trajectory requests (seq 4, W10, W19) reference as `resqml.crsUuid`; the
+  store rejects dangling references on auto-commit with 412, so the CRS must
+  live in the same dataspace. Mints `seedCrsUuid` for the rest of the folder.
+}
+
+tests {
+  test("status is 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+
+  test("CRS stored", function () {
+    const body = res.getBody();
+    const ok = body === true || (Array.isArray(body) && body.every(function (b) { return b === true; }));
+    expect(ok, JSON.stringify(body)).to.equal(true);
+  });
+}

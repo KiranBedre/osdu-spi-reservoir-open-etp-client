@@ -1,0 +1,35 @@
+meta {
+  name: Get Collaboration Shows WIP
+  type: http
+  seq: 5
+}
+
+get {
+  url: {{host}}/dataspaces/{{seededDataspaceId}}/collaboration
+  body: none
+  auth: none
+}
+
+headers {
+  data-partition-id: {{data-partition-id}}
+  Authorization: Bearer {{access_token}}
+}
+
+docs {
+  GET /dataspaces/{id}/collaboration resolves the bound project (persisted in
+  the dataspace CustomData, or deterministic) and lists trusted + WIP members
+  from PWS.
+}
+
+tests {
+  test("status is 200 and the project is the bound one", function () {
+    expect(res.getStatus()).to.equal(200);
+    expect(res.getBody().project).to.equal(bru.getVar("collabProject"));
+    expect(res.getBody().collaborationId).to.equal(bru.getVar("collabId"));
+  });
+
+  test("WIP members present, no trusted members yet", function () {
+    expect(res.getBody().wipResources).to.be.an("array").that.is.not.empty;
+    expect(res.getBody().resources).to.deep.equal([]);
+  });
+}

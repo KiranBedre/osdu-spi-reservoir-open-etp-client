@@ -1,8 +1,7 @@
 // ============================================================================
-// Security hardening regression tests (CodeMender findings, M27/validate)
+// Security hardening regression tests (CodeMender findings, M28)
 // Covers:
 //  - #221 CWE-1321: prototype pollution via ExtraMetadata property path
-//  - #216/#217 CWE-918: SSRF boundary on outbound URLs
 // ============================================================================
 
 import "jest";
@@ -83,13 +82,11 @@ describe("#221 prototype pollution via ExtraMetadata property path", () => {
         }
     });
 
-    it("still maps legitimate osdu/-prefixed metadata unchanged", () => {
-        const osdu = makeOsdu();
-        osdu.assignExtraMetaData([
-            { Name: "osdu/data/ValueCount", Value: "99" }
-        ]);
-        expect(osdu.data.ValueCount).toEqual(99);
-    });
+  it("still maps legitimate osdu/-prefixed metadata unchanged", () => {
+    const osdu = makeOsdu();
+    osdu.assignExtraMetaData([{ Name: "osdu/data/ValueCount", Value: "99" }]);
+    expect(osdu.data.ValueCount).toEqual(99);
+  });
 });
 
 // ============================================================================
@@ -126,19 +123,19 @@ describe("#216/#217 assertSafeOutboundUrl SSRF boundary", () => {
         expect(() => assertSafeOutboundUrl("")).toThrow();
     });
 
-    it("enforces host allowlist when configured", () => {
-        process.env.RDMS_OUTBOUND_ALLOWED_HOSTS = "osdu.example.com,storage:9000";
-        expect(assertSafeOutboundUrl("https://osdu.example.com/a").hostname).toEqual(
-            "osdu.example.com"
-        );
-        expect(assertSafeOutboundUrl("http://storage:9000/b").host).toEqual(
-            "storage:9000"
-        );
-        expect(() =>
-            assertSafeOutboundUrl("http://169.254.169.254/latest/meta-data")
-        ).toThrow();
-        expect(() => assertSafeOutboundUrl("http://evil.example.net/")).toThrow();
-    });
+  it("enforces host allowlist when configured", () => {
+    process.env.RDMS_OUTBOUND_ALLOWED_HOSTS = "osdu.example.com,storage:9000";
+    expect(
+      assertSafeOutboundUrl("https://osdu.example.com/a").hostname
+    ).toEqual("osdu.example.com");
+    expect(assertSafeOutboundUrl("http://storage:9000/b").host).toEqual(
+      "storage:9000"
+    );
+    expect(() =>
+      assertSafeOutboundUrl("http://169.254.169.254/latest/meta-data")
+    ).toThrow();
+    expect(() => assertSafeOutboundUrl("http://evil.example.net/")).toThrow();
+  });
 
     it("allows any http(s) host when no allowlist is set", () => {
         delete process.env.RDMS_OUTBOUND_ALLOWED_HOSTS;
@@ -265,5 +262,48 @@ describe("#218 HasBearerGuard scheme validation", () => {
 
     it("rejects an empty credential", () => {
         expect(guard.canActivate(ctx("Bearer ") as any)).toBe(false);
+    });
+});
+
+describe("SafeRegex (CWE-185 / CWE-1333)", () => {
+    const { escapeRegExp, compileUserRegex } = require("../lib/common/SafeRegex");
+
+    it("escapes every regex metacharacter so literals match verbatim", () => {
+        const literal = "a.b*c+d?e(f)g[h]i{j}k|l^m$n\\o";
+        expect(new RegExp("^" + escapeRegExp(literal) + "$").test(literal)).toBe(true);
+        expect(new RegExp("^" + escapeRegExp("a.b") + "$").test("aXb")).toBe(false);
+    });
+
+    it("compiles benign user patterns", () => {
+        expect(compileUserRegex("^obj_[A-Z]\\w+$")?.test("obj_Grid")).toBe(true);
+    });
+
+    it("rejects invalid, oversized and nested-quantifier patterns", () => {
+        expect(compileUserRegex("(")).toBeUndefined();
+        expect(compileUserRegex("a".repeat(600))).toBeUndefined();
+        expect(compileUserRegex("(a+)+$")).toBeUndefined();
+    });
+});
+
+describe("SafePath (CWE-22)", () => {
+    const { resolveWithin } = require("../lib/common/SafePath");
+    const path = require("path");
+
+    it("keeps paths inside the base directory", () => {
+        expect(resolveWithin("/tmp/base", "sub", "f.json")).toBe(path.resolve("/tmp/base/sub/f.json"));
+    });
+
+    it("rejects traversal out of the base directory", () => {
+        expect(() => resolveWithin("/tmp/base", "../etc/passwd")).toThrow();
+        expect(() => resolveWithin("/tmp/base", "/etc/passwd")).toThrow();
+    });
+});
+
+describe("safeFetch (CWE-918)", () => {
+    const { safeFetch } = require("../lib/common/SafeFetch");
+
+    it("refuses non-http(s) schemes before any network access", async () => {
+        await expect(safeFetch("file:///etc/passwd")).rejects.toThrow();
+        await expect(safeFetch("gopher://localhost")).rejects.toThrow();
     });
 });

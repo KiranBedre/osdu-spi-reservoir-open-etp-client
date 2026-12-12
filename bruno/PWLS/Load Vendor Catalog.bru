@@ -1,0 +1,45 @@
+meta {
+  name: Load Vendor Catalog
+  type: http
+  seq: 7
+}
+
+put {
+  url: {{host}}/vocab/pwls
+  body: json
+  auth: none
+}
+
+headers {
+  data-partition-id: {{data-partition-id}}
+  Authorization: Bearer {{access_token}}
+}
+
+docs {
+  Loads a tiny second vendor catalog (Halliburton column spelling `Property Kind` /
+  `Quantity Class`) so that `CCL` collides with the bundled Schlumberger row
+  (casing collar locator / unitless) and the ambiguity path can be exercised.
+  Only the Schlumberger catalog is bundled; re-loading is additive and idempotent.
+}
+
+body:json {
+  {
+    "Company Name": "Bruno Vendor",
+    "Company Code": 9999,
+    "data": [
+      { "Curve Mnemonic": "CCL", "Property Kind": "electric potential", "Quantity Class": "electric potential difference" },
+      { "Curve Mnemonic": "BRUNOXYZ", "Property Kind": "gamma ray", "Quantity Class": "API gamma ray" }
+    ]
+  }
+}
+
+tests {
+  test("catalog accepted", function () {
+    expect(res.getStatus()).to.be.oneOf([200, 201]);
+  });
+  test("vendor listed and mnemonics counted", function () {
+    const b = res.getBody();
+    expect(b).to.have.property("added");
+    expect(b.added).to.be.a("number");
+  });
+}

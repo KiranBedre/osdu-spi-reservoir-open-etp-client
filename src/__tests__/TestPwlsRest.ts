@@ -15,34 +15,64 @@ describe("PWLS REST API", () => {
     nestAppServer = (await nestApp.init()).getHttpServer();
   });
 
-  describe("GET /pwls/status", () => {
-    it("should return PWLS catalog status", async () => {
+  describe("GET /vocab/pwls (status field)", () => {
+    it("should return the load counts next to the property list", async () => {
       const response = await request(nestAppServer)
-        .get(`${restApiServerPath}/pwls/status`)
-        .expect(200);
-
-      expect(response.body).toHaveProperty("properties");
-      expect(response.body).toHaveProperty("mnemonics");
-      expect(response.body).toHaveProperty("vendors");
-
-      expect(response.body.properties).toBe(875);
-      expect(response.body.mnemonics).toBeGreaterThan(30000);
-      expect(response.body.vendors).toContain("Schlumberger");
-    });
-
-    it("should return valid JSON with correct types", async () => {
-      const response = await request(nestAppServer)
-        .get(`${restApiServerPath}/pwls/status`)
+        .get(`${restApiServerPath}/vocab/pwls`)
+        .set("Accept", "application/json")
         .expect("Content-Type", /json/)
         .expect(200);
 
-      expect(typeof response.body.properties).toBe("number");
-      expect(typeof response.body.mnemonics).toBe("number");
-      expect(Array.isArray(response.body.vendors)).toBe(true);
+      expect(Array.isArray(response.body.properties)).toBe(true);
+      expect(response.body.status.properties).toBe(875);
+      expect(response.body.status.mnemonics).toBeGreaterThan(30000);
+      expect(response.body.status.vendors).toContain("Schlumberger");
+    });
+
+    it("should not serve the removed GET /pwls/status route", async () => {
+      await request(nestAppServer).get(`${restApiServerPath}/pwls/status`).expect(404);
     });
   });
 
-  describe("POST /pwls/catalog", () => {
+  describe("GET /vocab/pwls/skos", () => {
+    it("defaults to Turtle even when the client accepts JSON", async () => {
+      const response = await request(nestAppServer)
+        .get(`${restApiServerPath}/vocab/pwls/skos`)
+        .set("Accept", "application/json")
+        .expect("Content-Type", /text\/turtle/)
+        .expect(200);
+      expect(response.text).toContain("a skos:ConceptScheme");
+      expect(response.text).toContain("skos:broader");
+      expect(response.text).toContain("skos:topConceptOf");
+      expect(response.text).toContain("rddms:propertyTypeId");
+      expect(response.text).toContain("skos:altLabel");
+    });
+
+    it("honours format=jsonld and mnemonics=false", async () => {
+      const response = await request(nestAppServer)
+        .get(`${restApiServerPath}/vocab/pwls/skos?format=jsonld&mnemonics=false`)
+        .expect("Content-Type", /application\/ld\+json/)
+        .expect(200);
+      const text = JSON.stringify(response.body);
+      expect(text).toContain("ConceptScheme");
+      expect(text).not.toContain("altLabel");
+    });
+
+    it("negotiates N-Triples via Accept", async () => {
+      const response = await request(nestAppServer)
+        .get(`${restApiServerPath}/vocab/pwls/skos`)
+        .set("Accept", "application/n-triples")
+        .expect("Content-Type", /application\/n-triples/)
+        .expect(200);
+      expect(response.text).toContain("<http://www.w3.org/2004/02/skos/core#ConceptScheme>");
+    });
+
+    it("is 404 for vocabularies without a SKOS scheme", async () => {
+      await request(nestAppServer).get(`${restApiServerPath}/vocab/seismic/skos`).expect(404);
+    });
+  });
+
+  describe("PUT /vocab/pwls", () => {
     const mockHalliburtonCatalog = {
       schemaVersion: "1.0.0",
       LastUpdated: "2025-06-01",
@@ -75,7 +105,7 @@ describe("PWLS REST API", () => {
 
     it("should load a vendor catalog and return added count", async () => {
       const response = await request(nestAppServer)
-        .post(`${restApiServerPath}/pwls/catalog`)
+        .put(`${restApiServerPath}/vocab/pwls`)
         .send(mockHalliburtonCatalog)
         .set("Content-Type", "application/json")
         .expect(200);
@@ -89,18 +119,19 @@ describe("PWLS REST API", () => {
       expect(response.body.vendors).toContain("Halliburton_Test");
     });
 
-    it("should show new vendor in GET /pwls/status after loading", async () => {
+    it("should show new vendor in GET /vocab/pwls status after loading", async () => {
       const response = await request(nestAppServer)
-        .get(`${restApiServerPath}/pwls/status`)
+        .get(`${restApiServerPath}/vocab/pwls`)
+        .set("Accept", "application/json")
         .expect(200);
 
-      expect(response.body.vendors).toContain("Halliburton_Test");
-      expect(response.body.vendors).toContain("Schlumberger");
+      expect(response.body.status.vendors).toContain("Halliburton_Test");
+      expect(response.body.status.vendors).toContain("Schlumberger");
     });
 
     it("should not add duplicate mnemonics on re-POST", async () => {
       const response = await request(nestAppServer)
-        .post(`${restApiServerPath}/pwls/catalog`)
+        .put(`${restApiServerPath}/vocab/pwls`)
         .send(mockHalliburtonCatalog)
         .set("Content-Type", "application/json")
         .expect(200);
@@ -119,7 +150,7 @@ describe("PWLS REST API", () => {
       };
 
       const response = await request(nestAppServer)
-        .post(`${restApiServerPath}/pwls/catalog`)
+        .put(`${restApiServerPath}/vocab/pwls`)
         .send(emptyCatalog)
         .set("Content-Type", "application/json")
         .expect(200);
@@ -144,7 +175,7 @@ describe("PWLS REST API", () => {
       };
 
       const response = await request(nestAppServer)
-        .post(`${restApiServerPath}/pwls/catalog`)
+        .put(`${restApiServerPath}/vocab/pwls`)
         .send(largeCatalog)
         .set("Content-Type", "application/json")
         .expect(200);
@@ -154,15 +185,15 @@ describe("PWLS REST API", () => {
     });
   });
 
-  describe("GET /health/converters (existing, sanity check)", () => {
+  describe("GET /info?include=converters (existing, sanity check)", () => {
     it("should still work alongside PWLS endpoints", async () => {
       const response = await request(nestAppServer)
-        .get(`${restApiServerPath}/health/converters`)
+        .get(`${restApiServerPath}/info?include=converters`)
         .expect(200);
 
-      expect(response.body).toHaveProperty("count");
-      expect(response.body).toHaveProperty("types");
-      expect(response.body.count).toBeGreaterThan(0);
+      expect(response.body.converters).toHaveProperty("count");
+      expect(response.body.converters).toHaveProperty("types");
+      expect(response.body.converters.count).toBeGreaterThan(0);
     });
   });
 });

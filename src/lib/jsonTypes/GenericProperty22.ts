@@ -8,6 +8,8 @@ import { IDataSubarray } from "../common/EtpTypes";
 import { OSDUContext } from "./OsduContext";
 import {
   ResqmlWorkProductComponent,
+  collectRealizationIndices,
+  resolveDoubleArrayRef,
   visitDoubleValues,
   visitIntegerValues
 } from "./WorkProductComponent";
@@ -18,14 +20,67 @@ import {
   GenericProperty
 } from "./Generated/work-product-component/GenericProperty.1.2.0";
 import { GenericRepresentation } from "./Generated/work-product-component/GenericRepresentation.1.2.0";
+import logging from "../common/Logging";
+
+const logger = logging.getLogger("EtpClient");
 
 export class GenericProperty22OSDU
   extends ResqmlWorkProductComponent<
     SimpleJson<resqml22.AbstractValuesProperty>
   >
-  implements GenericProperty {
+  implements GenericProperty
+{
   public data: Data = {};
   public meta?: FrameOfReferenceMetaDataItem[];
+
+  /**
+   * Try to obtain the property's statistics from the store instead of
+   * downloading the array. Restricted to the single-patch, server-backed
+   * continuous case (NaN-null semantics, which matches the store's NaN
+   * skipping); returns undefined for inline / multi-patch arrays or when the
+   * connected store does not support the STATS extension, so the caller falls
+   * back to the client-side reduction.
+   */
+  private async tryServerContinuousStats(
+    dataspaceUri: string,
+    patches: SimpleJson<eml23.AbstractFloatingPointArray>[],
+    client: ResqmlClient
+  ): Promise<
+    | {
+      MinValue: number | undefined;
+      MaxValue: number | undefined;
+      MeanValue: number | undefined;
+      StdDeviation: number | undefined;
+      ValueCount: number;
+    }
+    | undefined
+  > {
+    if (!patches || patches.length !== 1) {
+      return undefined;
+    }
+    if (typeof client.getDataArrayStats !== "function") {
+      return undefined;
+    }
+    const ref = resolveDoubleArrayRef(dataspaceUri, patches[0]);
+    if (!ref) {
+      return undefined;
+    }
+    try {
+      const s = await client.getDataArrayStats(ref.uri, ref.pathInResource);
+      if (!s || !s.valid) {
+        return undefined;
+      }
+      return {
+        MinValue: s.minimum,
+        MaxValue: s.maximum,
+        MeanValue: s.mean,
+        StdDeviation: s.stddev,
+        ValueCount: s.count
+      };
+    } catch {
+      return undefined;
+    }
+  }
 
   private async computeStats(
     ReservoirDMSUrl: string,
@@ -60,10 +115,14 @@ export class GenericProperty22OSDU
       // Check if values is an array of bigints
       if (values.length > 0 && typeof values[0] === "number") {
         const v = values as number[];
-        MinValue = Number.POSITIVE_INFINITY;
-        MaxValue = Number.NEGATIVE_INFINITY;
-        MeanValue = 0;
-        SqrValue = 0;
+        // Seed the accumulators lazily and fold every patch into them. The
+        // seeds must NOT be reset per patch, otherwise a multi-patch array
+        // keeps only the last patch's min/max/mean while ValueCount sums all
+        // patches — yielding a wrong mean/stddev.
+        let min = MinValue ?? Number.POSITIVE_INFINITY;
+        let max = MaxValue ?? Number.NEGATIVE_INFINITY;
+        let mean = MeanValue ?? 0;
+        let sqr = SqrValue ?? 0;
         for (const n of v) {
           if (nullValue !== undefined) {
             if (n === nullValue) {
@@ -73,11 +132,15 @@ export class GenericProperty22OSDU
             continue;
           }
           ValueCount++;
-          MinValue = Math.min(n, MinValue);
-          MaxValue = Math.max(n, MaxValue);
-          MeanValue += n;
-          SqrValue += n * n;
+          min = Math.min(n, min);
+          max = Math.max(n, max);
+          mean += n;
+          sqr += n * n;
         }
+        MinValue = min;
+        MaxValue = max;
+        MeanValue = mean;
+        SqrValue = sqr;
       } else if (values.length > 0 && typeof values[0] === "bigint") {
         const v = values as bigint[];
         if (nullValue === undefined) {
@@ -93,10 +156,23 @@ export class GenericProperty22OSDU
     };
 
     if (continuous !== undefined) {
-      for await (const patch of xml.ValuesForPatch) {
+      const patches =
+        xml.ValuesForPatch as SimpleJson<eml23.AbstractFloatingPointArray>[];
+      // Fast path: let the store fold a single server-backed array into its
+      // summary (no bulk transfer). Falls back to the client reduction below
+      // for inline / multi-patch arrays or stores without the STATS extension.
+      const serverStats = await this.tryServerContinuousStats(
+        dataspaceUri.uri,
+        patches,
+        client
+      );
+      if (serverStats !== undefined) {
+        return serverStats;
+      }
+      for await (const patch of patches) {
         await visitDoubleValues(
           dataspaceUri.uri,
-          patch as SimpleJson<eml23.AbstractFloatingPointArray>,
+          patch,
           client,
           visitor.bind(this, undefined)
         );
@@ -176,10 +252,24 @@ export class GenericProperty22OSDU
     //Map RealizationIndices, TimeIndices, Facets
     const facetIDs = xml.Facet
       ? xml.Facet.filter((f: any) => f.Facet && f.Value).map((f: any) => ({
-        FacetRoleID: context.addReferenceData("PropertyKindFacet", f.Value) as string,
-        FacetTypeID: context.addReferenceData("FacetType", f.Facet) as string
-      }))
+          FacetRoleID: context.addReferenceData(
+            "PropertyKindFacet",
+            f.Value
+          ) as string,
+          FacetTypeID: context.addReferenceData("FacetType", f.Facet) as string
+        }))
       : undefined;
+
+    const realization = collectRealizationIndices(xml);
+    if (realization.unresolved) {
+      logger.warn(
+        `[U6] ${xml.$type}${
+          (xml as { uuid?: string }).uuid
+            ? ` ${(xml as { uuid?: string }).uuid}`
+            : ""
+        }: RealizationIndices stored in a non-inline (HDF5) or multi-dimensional array; emitted realisation-index set may be incomplete.`
+      );
+    }
 
     this.data = {
       ...(await this.AbstractCommonResources(context)),
@@ -188,12 +278,12 @@ export class GenericProperty22OSDU
       FacetIDs: facetIDs,
       PropertyType: pKind
         ? {
-          PropertyTypeID: context.addReferenceData(
-            "PropertyType",
-            pKind.Uuid
-          ),
-          Name: pKind.Title
-        }
+            PropertyTypeID: context.addReferenceData(
+              "PropertyType",
+              pKind.Uuid
+            ),
+            Name: pKind.Title
+          }
         : undefined,
       /**
        * Only populated if ValueType=="string" and the values are expected to represent record
@@ -226,9 +316,7 @@ export class GenericProperty22OSDU
         "UnitOfMeasure",
         normalizeUom(continuous ? continuous.Uom : "Euc")
       ),
-      RealizationIndices: xml.RealizationIndices
-        ? [xml.RealizationIndices as any as number]
-        : undefined,
+      RealizationIndices: realization.indices,
       StdDeviation,
       TimeIndices: undefined,
       TimeSeriesID: undefined,
@@ -249,96 +337,10 @@ export class GenericProperty22OSDU
         : undefined;
     }
 
-    await this.initGeometry(ReservoirDMSUrl, xml, client);
-
     this.assignExtraMetaData(xml.ExtensionNameValue);
 
     delete this.__context;
     return this;
-  }
-
-  private async initGeometry(
-    ReservoirDMSUrl: string,
-    xml: SimpleJson<resqml22.AbstractValuesProperty>,
-    client: ResqmlClient
-  ): Promise<void> {
-    const PropertyTopologyID = this.data.PropertyTopologyID;
-    if (PropertyTopologyID === undefined) {
-      return;
-    }
-    const context = this.__context;
-    if (context === undefined) {
-      return;
-    }
-    // Get the geometry form supporting representation
-    const osduRep = context.created.get(PropertyTopologyID.slice(0, -1));
-    if (osduRep === undefined) {
-      const rep = (await GenericProperty22OSDU.getObjectFromDor(
-        client,
-        ReservoirDMSUrl,
-        xml.SupportingRepresentation,
-        context
-      )) as Record<string, unknown>;
-
-      let geometry = rep["Geometry"] as SimpleJson<resqml22.PointGeometry>;
-      if (geometry === undefined) {
-        for (const p of Object.keys(rep)) {
-          if (Array.isArray(rep[p])) {
-            (rep[p] as Array<unknown>).forEach(patch => {
-              if (patch !== undefined && typeof patch === "object") {
-                const oPatch = patch as Record<string, unknown>;
-                if ("Geometry" in oPatch) {
-                  const g = oPatch["Geometry"];
-                  if (g !== undefined) {
-                    geometry = g as SimpleJson<resqml22.PointGeometry>;
-                  }
-                }
-              }
-            });
-          } else {
-            const patch = rep[p] as Record<string, unknown>;
-            if (patch !== undefined && typeof patch === "object") {
-              if ("Geometry" in patch) {
-                const g = patch["Geometry"];
-                if (g !== undefined) {
-                  geometry = g as SimpleJson<resqml22.PointGeometry>;
-                }
-              }
-            }
-          }
-        }
-      }
-      if (geometry) {
-        const dataspaceUri = EtpUri.createDataSpaceUri(
-          new EtpUri(ReservoirDMSUrl).dataSpace
-        ).uri;
-        const { SpatialPoint, SpatialArea, FrameOfReferenceCRS } =
-          await ResqmlWorkProductComponent.createSpatialInfo(
-            client,
-            dataspaceUri,
-            [geometry],
-            context
-          );
-        this.data.SpatialPoint = SpatialPoint;
-        this.data.SpatialArea = SpatialArea;
-
-        this.meta = [FrameOfReferenceCRS];
-      }
-    } else {
-      const rep = osduRep as GenericRepresentation;
-      const d = osduRep.data;
-      if (d !== undefined) {
-        if (d.SpatialArea !== undefined) {
-          this.data.SpatialArea = d.SpatialArea;
-        }
-        if (d.SpatialPoint !== undefined) {
-          this.data.SpatialPoint = d.SpatialPoint;
-        }
-        if (rep.meta !== undefined) {
-          this.meta = rep.meta;
-        }
-      }
-    }
   }
 }
 

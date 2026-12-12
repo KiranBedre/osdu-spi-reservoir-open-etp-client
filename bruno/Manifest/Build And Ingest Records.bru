@@ -1,0 +1,52 @@
+meta {
+  name: Build And Ingest Records
+  type: http
+  seq: 5
+}
+
+post {
+  url: {{host}}/manifests/build
+  body: json
+  auth: none
+}
+
+headers {
+  data-partition-id: {{data-partition-id}}
+  Authorization: Bearer {{access_token}}
+}
+
+body:json {
+  {
+    "uris": ["eml:///dataspace('{{seededDataspaceIdRaw}}')"],
+    "ingest": "records"
+  }
+}
+
+docs {
+  ## Build & ingest (records mode)
+
+  `ingest: "records"` builds the manifest and PUTs the records straight to the
+  OSDU Storage Service (schema-only QC, synchronous). Result in
+  `catalogIngestion` (`status: completed|partial`, `recordCount`, `failures`).
+  Without a connected OSDU the gateway answers `status: skipped`.
+}
+
+tests {
+  test("status is 200 or 201", function () {
+    expect(res.getStatus()).to.be.oneOf([200, 201]);
+  });
+
+  test("catalogIngestion reports records mode or skipped", function () {
+    const body = res.getBody();
+    expect(body).to.have.property("Data");
+    const ci = body.catalogIngestion;
+    expect(ci).to.have.property("status");
+    if (ci.status === "skipped") {
+      return;
+    }
+    expect(ci.mode).to.equal("records");
+    expect(ci.status).to.equal("completed");
+    expect(ci.recordCount).to.be.a("number").and.above(0);
+    expect(ci.failedCount || 0).to.equal(0);
+  });
+}

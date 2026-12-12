@@ -1,464 +1,370 @@
-# Release Notes: Reservoir DDMS Client v1.3.0
+# Release Notes: Reservoir DDMS Client — M28
 
-Changes in the `open-etp-client` REST gateway since the M27 baseline (`cfffaa2`).
+Delta over M27 (`release/0.30`). Everything shipped in M27 (`RddmsClient` SDK,
+OSDU manifest builder, WITSML store, EPC upload, RESQML validator, linked-data
+layer, GraphQL) is inherited unchanged. The REST base path is
+`/api/reservoir-ddms/v2` on OSDU deployments and `/Reservoir/v2` standalone;
+examples below use `$API` for it.
 
-**Contents**
+## Highlights
 
-1. [OSDU Manifest Builder](#1-osdu-manifest-builder)
-2. [EPC Uploader & RESQML Validator](#2-epc-uploader--resqml-validator)
-3. [New Features & REST API](#3-new-features--rest-api)
-4. [SDK, Examples & Tests](#4-sdk-examples--tests)
-5. [Optimizations](#5-optimizations)
-6. [Bug Fixes](#6-bug-fixes)
-7. [Behavioral Changes ⚠️](#7-behavioral-changes-️)
-8. [Known Issues & Authoring Gotchas](#8-known-issues--authoring-gotchas)
-
----
-
-## 1. OSDU Manifest Builder
-
-
-### Single dataspace per manifest 
-
-A **WorkProduct** is now always emitted so the OSDU `Osdu_ingest` DAG carries its WorkProductComponents, and every build is scoped to a single dataspace. 
-
-`POST /manifests/build` now rejects requests spanning more than one dataspace
-with `400 EINVALID_ARGUMENT`. A WorkProduct is 1:1 with a dataspace (its
-id / name / ETPDataspace / acl / legal are all derived from one dataspace) and
-`Manifest.Data.WorkProduct` is singular; mixing dataspaces would tie every WPC -
-and the ACL/legal backfill - to a single, arbitrarily-chosen dataspace and leak
-governance across boundaries. **Build one manifest per dataspace instead.**
-
-### Builder capabilities
-
-- **Schema Service integration** - on boot, queries the OSDU Schema Service for
-  the latest kind versions (M27+), falling back to static `FALLBACK_KINDS` if
-  unavailable.
-- **CollaborationProject** - auto-generates a `master-data--CollaborationProject`
-  record per dataspace (deterministic UUID v5, lifecycle events).
-- **Lineage** - auto-generated Activity linking source EPC to output records
-  (suppressed by default; see below).
-- **Best-effort mode** - converter errors skip the failed object instead of
-  aborting the whole build. Inspect `errors[]` (and the per-build skip summary)
-  in the response.
-- **Smart property inclusion** - properties with canonical OSDU/PWLS names are
-  auto-included; non-canonical ones excluded to avoid manifest bloat.
-- **`excludePatterns`** - hard-exclude filter (comma-separated, `*`/`?`
-  wildcards) applied before every inclusion rule except CRS, on both
-  `POST /manifests/build` and `POST /dataspaces/{id}/epc/upload`. Defaults to
-  `*Activity,*ActivityTemplate` (Activity records reference every property they
-  consumed, which become dangling references under `propertyFilter=canonical`).
-  Pass an empty value to disable.
-- **`includeArrayData`** - opt-in to bulk array reads during manifest build.
-- **OSDU self-identity precedence** - when resolving an object's OSDU SRN,
-  `OSDUContext.osduAlias()` reads the `Aliases[Authority="osdu"].Identifier`
-  carrier, so RESQML 2.0.1 and 2.2 objects that already carry an OSDU alias
-  resolve to their partition-qualified SRN instead of the bare UUID. Additive:
-  manifest builds gain no new required input.
-
-<details>
-<summary>Converter internals & round-trip fidelity (developer detail)</summary>
-
-**20+ converters added**
-
-| Category | Types |
-| --- | --- |
-| Reservoir modelling | IjkGrid enrichments (RealizationIndex, ParentGrid, HasTruncations, RockFluidOrganization), GenericBinGrid, HorizonControlPoints, ReservoirCompartmentInterpretation, GridConnectionSetRepresentation |
-| Structural | StructuralOrganizationInterpretation, SeismicLineGeometry |
-| PRODML | FluidModel (FluidCharacterization), ProductionValues (TimeSeriesData) |
-| WITSML | Rig, Tubular, FluidsReport, BHARun, WellCompletion |
-| WellLog flattening | WellboreFrame with N properties → single WellLog record |
-| Master-data dedup | BoundaryFeature de-duplication on re-ingest |
-| Lineage | Activity parameter extraction with typed values |
-
-**Round-trip fidelity**
-
-- **ExtraMetadata preservation** - non-`osdu/`-prefixed entries kept in
-  `ResqmlMetadata`. Opt-in (default OFF); set `RDMS_PRESERVE_RESQML_METADATA=true`
-  for lossless round-trip.
-- **AuthoringSoftware** - `Citation.Format` mapped for all WPCs.
-- **IjkGrid completion** - RealizationIndex, ParentGridID,
-  RockFluidOrganizationInterpretationIDs, HasTruncations.
-- **PropertyKind→UnitQuantity** - QuantityClass lookup for v2.2 PropertyKinds.
-- **Activity parameters** - full typed extraction (String, Float+UOM, Integer,
-  DataObject, TimeIndex).
-- **Display labels** - InterpretationName prepended to WPC names.
-- **Transmissibility detection** - GridConnectionSet reports
-  `HasTransmissibilityMultipliers` when attached properties are found.
-- **WellLog depth range** - WellboreFrame→WellLog populates Top/Bottom
-  MeasuredDepth.
-
-</details>
-
-<details>
-<summary>CRS enrichment (developer detail)</summary>
-
-- **Vertical CRS extraction** - EPSG from inline (v2.0) or DOR-resolved (v2.2)
-  definitions.
-- **Local-frame metadata** - all 9 local engineering CRS parameters preserved in
-  `rddms/localFrame/*` for lossless round-trip.
-- **WKT CRS detection** - non-EPSG systems via WKT string parsing.
-- **Rotated-CRS affine transforms** - correct SpatialArea bounding boxes for
-  rotated local CRS.
-- **LocalAuthority CRS (v2.2)** - company-managed CRS codes mapped to OSDU
-  reference-data IDs.
-
-</details>
-
----
-
-## 2. EPC Uploader & RESQML Validator
-
-**Highlights:** a bundled in-process RESQML validator (9 layers, no Python or
-separate container) and a transactional EPC + H5 uploader with auto-rollback.
-
-### EPC upload
-
-`POST /dataspaces/{id}/epc/upload` accepts an EPC + H5 file pair, unzips, parses,
-and ingests under a single transaction, with optional auto-ingest filters
-(`typePatterns`, `propertyFilter`, `excludePatterns`) and opt-in RESQML
-validation (`?validate=true`/`strict`).
+| Capability | Entry point |
+|---|---|
+| Discovery and drill-down of a dataspace (ETP 13 / 6 / 21) | `POST /query/resources/find`, `POST /query/growing` |
+| One graph, three query languages | `POST /graphql`, `POST /query/graph` (`cypher` / `sparql`) |
+| Server-side array compute (stats, K-maps, aim points) | `POST /query/arrays`, GraphQL `stats` / `reduce` / `where` / `screen` |
+| Object clone with its sources, store-to-store dataspace copy | `POST …/resources/{type}/{guid}/clone`, `POST /dataspaces/{id}/clone` with `Remote` |
+| Standards-first well ingest | `PUT /dataspaces/{ds}/import/{witsml\|trajectory\|logs\|markers\|bingrid}` |
+| Column-based tables (EML 2.3) | `PUT /dataspaces/{ds}/resources?format=column-table` |
+| Dependency-closed EPC export | `GET /dataspaces/{id}/epc` |
+| Manifest build: selective closure, build-and-ingest, async jobs | `POST /manifests/build` |
+| PWS-aligned collaboration projects | `POST\|GET /dataspaces/{id}/collaboration` |
+| PWLS per-vendor resolution and opt-in ingest validation | `GET /vocab/pwls`, `RDMS_PWLS_VALIDATION` |
+| One job queue for every `async: true` route | `GET /jobs`, `GET\|DELETE /jobs/{id}` |
+| Array-contract preflight on writes | `PUT …/resources?validate=strict` |
 
 ```mermaid
-flowchart TD
-    UP["POST /epc/upload<br/>multipart: .epc + .h5"] --> UNZIP["Unzip EPC"]
-    UNZIP --> PARSE["Parse Content_Types.xml<br/>+ extract XML objects"]
-    PARSE --> H5["Read HDF5 datasets"]
-    H5 --> TX["Start transaction"]
-    TX --> OBJ["Put objects (batches of 100)"]
-    OBJ --> ARR["Put arrays (4MB chunks)"]
-    ARR --> CHK{"Array failures > 50%?"}
-    CHK -->|No| COMMIT["Commit"]
-    CHK -->|Yes| ROLLBACK["Rollback"]
-    COMMIT --> RESP["Response: warnings[], timings{}"]
-    ROLLBACK --> RESP
+flowchart LR
+  subgraph Read["Read (no transaction)"]
+    F[POST /query/resources/find] --> G[POST /query/growing]
+    F --> A[POST /query/arrays]
+    F --> Q[POST /graphql · /query/graph]
+    E[GET /dataspaces/id/epc]
+  end
+  subgraph Write["Write (auto or caller transaction)"]
+    R[PUT /resources · /resources/arrays]
+    I[PUT /import/witsml · trajectory · logs · markers · bingrid]
+    C[POST …/clone]
+  end
+  subgraph OSDU
+    M[POST /manifests/build] --> S[(Storage / PWS)]
+    P[POST /collaboration] --> S
+  end
+  R --> M
+  I --> M
 ```
 
-- **Bounded memory** - H5 staged on disk (multer), arrays sent one at a time in
-  4MB chunks.
-- **Configurable limits** - `RDMS_EPC_MAX_SIZE_MB` (200), `RDMS_H5_MAX_SIZE_MB`
-  (2048), `RDMS_EPC_MAX_OBJECTS` (10000).
-- **Structured feedback** - `warnings[]` and per-phase `timings` in the response;
-  rollback on >50% array-failure threshold to avoid half-ingested dataspaces.
-
-<details>
-<summary>Upload robustness & diagnostics (operational detail)</summary>
-
-| Feature | Impact |
-| --- | --- |
-| `warnings[]` structured feedback | No log-scraping for issues |
-| Per-phase `timings` (ms) | Performance visibility for large uploads |
-| Rollback on >50% array failures | Prevents half-ingested corrupt dataspaces |
-| Validate EpcExternalPartReference UUID refs exist in ZIP | Catches dangling HDF proxy refs early |
-| H5 dataset size totals (`elements`, `bytes`) | Transfer size estimation |
-| Configurable upload timeout (default 10 min) | Prevents hung requests on large H5 |
-| Retry `putDataArray` once on transient failure | Handles intermittent ETP errors |
-| Dtype compatibility warning (64-bit int) | Catches potential data-type issues |
-| Duplicate UUID detection in EPC | Handles malformed EPCs from broken exporters |
-
-</details>
-
-### RESQML Validator (built-in)
-
-A complete RESQML strict-validation engine bundled as an in-process TypeScript
-module - no Python, no separate container, no subprocess.
-
-- **9 validation layers** - EPC structure, XSD schema (libxmljs2/libxml2), DOR
-  integrity, HDF5 references, cross-object consistency, business rules S01–S18,
-  PWLS PropertyKind, fesapi compatibility, RDDMS compatibility.
-- **Schema versions** - RESQML 2.0.1 and 2.2 (XSD schemas bundled). 
-- **`ValidatorClient` local mode** - validation runs in-process by default; set
-  `RDMS_VALIDATOR_URL` to fall back to an external HTTP validator service.
-- **In-memory validation** - `validateObjects()` accepts XML strings directly
-  (e.g. from ETP GetDataObjects), no EPC file needed.
-- **Per-layer skip options** - `skip_xsd`, `skip_dor`, `skip_business_rules`,
-  `skip_fesapi`, `skip_hdf5`, …
-
-<details>
-<summary>Validator performance across real datasets (4 authoring tools)</summary>
-
-| Dataset | Source | Objects | Errors | Warnings | XSD time | Fast-path |
-| --- | --- | --- | --- | --- | --- | --- |
-| demo_seismic | pyetp | 6 | 0 | 2 | 656 ms | 3 ms |
-| pyetp_demo | pyetp | 9 | 0 | 4 | 210 ms | 2 ms |
-| Volve | ETP Client | 30 | 0 | 4 | 1.0 s | 7 ms |
-| Olympus | DGI cv_etpexport + fesapi | 395 | 0 | 251 | 12.8 s | 95 ms |
-| Teapot | DGI cv_etpexport + fesapi | 108 | 0 | 28 | 3.1 s | 23 ms |
-| Drogon | Aspen RMS + ores (fesapi roundtrip) | 276 | 0\* | 46 | 8.3 s | 101 ms |
-
-\* Drogon has 1 RDDMS-compat info (missing `.rels` for EpcExternalPartReference),
-not a validity error.
-
-Without XSD (fast-path), even the 395-object Olympus model validates in under
-100 ms. XSD validation is ~30 ms/object.
-
-</details>
-
----
-
-## 3. New Features & REST API
-
-**Highlights:** WITSML store/query, cross-dataspace well search, a GraphQL
-endpoint, and opt-in RDF / linked-data and PWLS SKOS views - all additive, with
-default JSON responses unchanged.
-
-### REST endpoints
-
-| Method | Path | Purpose |
-| --- | --- | --- |
-| POST | `/query/objects/find` | FindDataObjects with full XML content (ETP Protocol 14) |
-| POST | `/query/graph/search` | Batch graph search - merged subgraph for multiple URIs |
-| POST | `/dataspaces/{id}/epc/upload` | Upload EPC + H5 pair, parse, and ingest with transaction |
-| GET | `/wells?name=&dataspace=&include=` | Cross-dataspace well search with hierarchy resolution |
-| PUT | `/witsml/store` | Store WITSML 2.1/1.4.1 objects as XML or JSON, auto-transaction + channel extraction |
-| POST | `/witsml/query` | Query WITSML objects with filters; `xml`/`json` output |
-
-### GraphQL
-
-New `/graphql` endpoint with field-level selection and DataLoader batching. Query
-types: `dataspaces`, `resources` (lazy `content` and `arrays`), `graph`
-traversal. Uses the same ETP session pool as REST.
-
-### ETP protocol handlers
-
-| Protocol | ID | Handler | Purpose |
-| --- | --- | --- | --- |
-| StoreQuery | 14 | `StoreQueryCustomer` | Bulk data-object retrieval |
-
-### Semantic / Linked-Data (non-breaking, opt-in)
-
-All items below are purely additive - default `application/json` responses are
-unchanged. New behaviour is opt-in via the `Accept` header or `?format=`. No new
-runtime dependencies.
-
-- **Graph serializations** - the relationship-graph endpoints
-  (`GET /dataspaces/{id}/resources/all`) now serve **CSV** (`text/csv`,
-  RFC-4180 node table) and **GraphML** (`application/graphml+xml`, full
-  nodes + edges) in addition to RDF (Turtle / JSON-LD / N-Triples).
-- **Single-object RDF projection** -
-  `GET /dataspaces/{id}/resources/{dataObjectType}/{guid}/rdf`, content-negotiated
-  (`turtle`, `jsonld`, `ntriples`, `csv`, `graphml`; default Turtle).
-- **Linked-Data metadata** (public, read-only) - `GET /rdf/context`,
-  `GET /rdf/ontology`, `GET /rdf/alignment` (RESQML/WITSML → OSDU
-  `owl:equivalentClass` crosswalk). Grouped under a **Linked Data** OpenAPI tag.
-- **RFC 7807 errors** - `Accept: application/problem+json` returns problem
-  documents (`type`, `title`, `status`, `detail`, `instance`); otherwise the
-  default error shape is unchanged.
-
-### Binary array transport (non-breaking, opt-in)
-
-Raw-bytes array I/O for large numeric arrays, additive to the existing JSON
-paths. Default responses are unchanged; binary is opt-in per request.
-
-- **Binary read** - `GET .../resources/{dataObjectType}/{guid}/arrays/{path}?format=binary`
-  streams the array as little-endian `application/octet-stream`, with
-  `X-Array-Type` (the transport element type, e.g. `Float64Array`) and
-  `X-Array-Dimensions` response headers. `format=json` (default) and
-  `format=base64` are unchanged.
-- **Binary write** - new `PUT .../resources/{dataObjectType}/{guid}/arrays/{path}`
-  consumes `application/octet-stream`; `arrayType` and repeated `dimensions`
-  (optional `starts`/`counts` for a subarray slice, `transactionId`) are query
-  parameters. An empty body creates an empty array of the given shape. The
-  existing batch `PUT .../resources/arrays` (JSON) is unchanged.
-- **Why** - avoids base64's ~33% size inflation and JSON parsing for large
-  numeric arrays, and lets the raw buffer stream straight through.
-
-### Operational
-
-- **Converter registry** - `GET /health/converters` lists all registered source
-  types and target OSDU kinds.
-- **SIGTERM graceful shutdown** - stops accepting requests, rolls back open
-  transactions, exits within 30s.
-- **SSL config** - `RDMS_ETP_SSL_VERIFY=false` for self-signed certificates.
-- **Retry + array chunking** - exponential backoff and 4MB chunk limit for large
-  array uploads.
-
-### WITSML
-
-- **Store** (`PUT /witsml/store`) - accepts WITSML 2.1 and 1.4.1 as XML or JSON
-  (JSON converted to Energistics XML server-side). Auto-detects plural
-  containers, generates deterministic UUIDs, extracts channel data and trajectory
-  stations as ETP arrays.
-- **Query** (`POST /witsml/query`) - rich filtering: `objectType`/`objectTypes`,
-  `titleContains`, `uuids`, `modifiedSince` (incremental sync), `relatedTo` +
-  `scope` traversal. `skip`/`top` pagination (response carries `count` + `total`)
-  and `$format=xml|json`.
-- **Well search** (`GET /wells`) - cross-dataspace search with automatic
-  hierarchy resolution (wellbores, logs, trajectories, channelSets).
-
-### PWLS
-
-- **Catalogue as SKOS** - `GET /pwls/catalog` returns a JSON summary by default,
-  or a SKOS `ConceptScheme` via `Accept`/`?format=` (one `skos:Concept` per PWLS
-  property, vendor mnemonics as `skos:altLabel`; suppress with `?mnemonics=false`).
-
----
-
-## 4. SDK, Examples & Tests
-
-**Highlights:** a new typed `RddmsClient` HTTP/JSON SDK with runnable examples,
-backed by 437 tests.
-
-### TypeScript REST SDK - `RddmsClient`
-
-New typed HTTP/JSON SDK in [`sdk/`](./sdk/) wrapping the REST API. Unlike the
-low-level `ResqmlClient` (WebSocket/Avro, ETP protocol knowledge required),
-`RddmsClient` talks plain HTTP/JSON - no binary protocols, no XML, no HDF5
-linking.
-
-- **Typed namespaces** - `rddms.dataspaces`, `.resources`, `.arrays`,
-  `.transactions`, `.query`, `.graph`, `.health`, `.manifest`
-- **`atomicWrite()`** - wraps start transaction → put objects → put arrays →
-  commit, with auto-rollback on error
-- **Auto-auth** - fetches a dev token from `GET /auth/token` when no static token
-  is provided
-- **Zero dependencies** - native `fetch` only
-
-See [sdk/README.md](./sdk/README.md) for the full API reference.
-
-### Runnable examples (hello worlds)
-
-Five examples in [`src/examples/sdk/`](./src/examples/sdk/):
-
-| Example | Demonstrates |
-| --- | --- |
-| `01-hello-pointset.ts` | PointSet + CRS + HdfProxy + coordinate array, full lifecycle |
-| `02-grid2d-property.ts` | Grid2D with continuous property and multi-array write |
-| `03-transactions.ts` | Commit vs rollback, `atomicWrite` helper |
-| `04-query-graph.ts` | FindResources, batch graph search, list all |
-| `05-dataspaces.ts` | Create, list, info, lock/unlock, clone, delete |
-
-### Test coverage
-
-| Suite | Count | Scope |
-| --- | --- | --- |
-| CRS and bugfixes | 41 | Bug fixes, rotation, routing, chunking, SIGTERM |
-| Manifest | 12 | Converter registry, collaboration UUID, dedup, lineage |
-| Seismic line geometry | 7 | Coordinate extraction and kind mapping |
-| RDF / graph exports | 19 | CSV/GraphML, RDF writer, ontology/OWL alignment, PWLS SKOS |
-| Reservoir converters | 40 | IjkGrid, FacetIDs, MilestoneKinds, PRODML |
-| BinGrid + ControlPoints | 18 | GenericBinGrid, HorizonControlPoints routing |
-| Activity converter | 9 | Parameter extraction (all typed variants) |
-| Reservoir layer 1 | 146 | Smart property filter, transmissibility, ColumnBasedTable |
-| Other (unchanged) | 148 | ETP protocol, client, error mapping, validation |
-| RESQML Validator | 50 | 9 layers, real datasets (pyetp, Volve, DGI, fesapi), local mode |
-| **Total** | **437** | `npm test` (+ 44 validator/dataset tests) |
-
-Integration tests (require an ETP server): `npm run test:integration`.
-
-### REST API documentation (OpenAPI / Swagger)
-
-The interactive Swagger UI (served at the REST API root) is now the single source
-of truth - the static `RestApi.md` has been removed and its content migrated into
-the OpenAPI decorators.
-
-- **Rich descriptions** - every operation documents purpose, required context
-  (transaction, dataspace), chunking/batching notes, and inline examples.
-- **Logical tag ordering** - health → auth → read → manifest → query → write →
-  domain-specific (WITSML, PWLS) → metrics, preserved via a custom `tagsSorter`.
-- **Operation ordering within Resources** - operations follow the natural
-  read → drill-down → traverse flow; the deprecated `/graph/*` aliases are grouped
-  after the canonical per-object `/targets` and `/sources` routes, and the
-  rarely-used deleted-resources (tombstone) query is placed last in the section.
-- **Neutral examples** - request/response examples use neutral placeholder
-  values rather than named products or vendors.
-- **Regenerated specs** - `openapi.json`, `openapi.yaml`, and `swagger.json`
-  reflect the enriched descriptions, WITSML `$format` flag, JSON store input,
-  enriched query filters, and the opt-in binary array I/O (`?format=binary`
-  read and the octet-stream `PUT .../arrays/{path}` write). Suitable for client
-  generation.
-
----
-
-## 5. Optimizations
-
-**Highlights:** the large-array and XML paths are now memory- and GC-bounded -
-several GB less peak memory on large uploads and 3–5× faster many-array writes.
-
-Memory- and GC-focused improvements to the large-array and XML paths. All are
-internal; no API changes.
-
-<details>
-<summary>Performance changes (developer detail)</summary>
-
-| # | Change | Impact |
-| --- | --- | --- |
-| 1 | Chunked Buffer accumulation - array + single `concat` (was O(n²)) | Eliminates ~5 GB intermediate allocations for 50 MB chunked objects |
-| 2 | Direct recursive BigInt converter replaces JSON stringify/parse roundtrip | Avoids double allocation for custom-data fields |
-| 3 | `Set` for key filtering in `simpleJson` (was `Array.includes`) | O(1) lookup per property |
-| 4 | XML builder uses `string[]` + `.join("")` instead of `+=` | Reduces GC pressure for 100KB+ XML |
-| 5 | Index-based `slice` replaces mutating `splice`; loop-push replaces spread | Prevents stack overflow for 1000+ arrays |
-| 6 | EPC validation passes file paths directly | Saves up to 4 GB redundant allocation |
-| 7 | EPC HDF-proxy regex uses `lastIndex` instead of `slice` per match | Eliminates O(n×m) string allocations |
-| 8 | Hoist regex constants out of per-object XML scanning loop | Avoids regex recompilation per object |
-| 9 | Remove `new Uint8Array(h5Data)` copy - pass Buffer to emscripten FS | Saves 1× H5 file size in peak memory |
-| 10 | Eliminate `Array.prototype.slice.call(array)` | Saves 1 full array copy per small upload |
-| 11 | `new Array(n)` pre-allocation for chunked slices | Faster allocation for sub-array slicing |
-| 12 | Parallel array uploads with bounded concurrency (default 5) | 3–5× faster for many small arrays |
-| 13 | Zero-copy TypedArray chunking + Avro memcpy for float/double | 15% faster putArrays; ~1 GB less heap for large datasets |
-| 14 | HTTP response compression (gzip/brotli) via `Accept-Encoding`, JSON only - raw `application/octet-stream` array streams are explicitly excluded | Smaller JSON on the wire; no CPU wasted gzipping incompressible binary array buffers |
-
-</details>
-
----
-
-## 6. Bug Fixes
-
-**Highlights:** seismic easting/northing axis and bin-grid extent corrections
-change emitted coordinates for affected CRS and grids.
-
-| Ref | Summary | Impact |
-| --- | --- | --- |
-| [!268](https://community.opengroup.org/osdu/platform/domain-data-mgmt-services/reservoir/open-etp-client/-/merge_requests/268) | Easting/northing axis swap in seismic geometry | Corners/coordinates were both set to the northing value for northing-first CRS; only affected non-`easting northing` axis orders |
-| [#79](https://community.opengroup.org/osdu/platform/domain-data-mgmt-services/reservoir/open-etp-client/-/issues/79) | Bin-grid extent off-by-one | Far corner overshot by one bin (used node count instead of interval count) |
-| [!268](https://community.opengroup.org/osdu/platform/domain-data-mgmt-services/reservoir/open-etp-client/-/merge_requests/268) | ArealRotation wrong for rotated local CRS | Correct affine transform applied |
-| [!268](https://community.opengroup.org/osdu/platform/domain-data-mgmt-services/reservoir/open-etp-client/-/merge_requests/268) | Circular reference resolution in `resolveReferences()` | Objects with mutual DORs now fully resolved |
-| [!206](https://community.opengroup.org/osdu/platform/domain-data-mgmt-services/reservoir/open-etp-client/-/merge_requests/206) | Malformed reference IDs (`::` → `:`) in 8 converters | Structural/framework/rock-fluid references now resolve |
-| [#67](https://community.opengroup.org/osdu/platform/domain-data-mgmt-services/reservoir/open-etp-client/-/issues/67) | TriangulatedSurface node count 3× overcount | `IndexableElementCount` was counting x,y,z separately |
-| [!269](https://community.opengroup.org/osdu/platform/domain-data-mgmt-services/reservoir/open-etp-client/-/merge_requests/269) | WellLog `Top`/`BottomMeasuredDepth`/`SamplingInterval` null | `extractDepthRange()` falls back to a full `NodeMd` scan when `GetDataSubarray` returns empty |
-| [#126](https://community.opengroup.org/osdu/platform/domain-data-mgmt-services/reservoir/open-etp-client/-/issues/126) | Invalid dateTime → HTTP 500 | Now returns 400 with a descriptive message |
-| [#130](https://community.opengroup.org/osdu/platform/domain-data-mgmt-services/reservoir/open-etp-client/-/issues/130) | DELETE locked dataspace → 204 | Now propagates 403 |
-| - | Duplicate `WorkProductComponent` ids in built manifests | A post-remap dedup pass drops duplicate WPC ids created when the schema-compatibility rewrite re-mints ids for unregistered kinds (e.g. repeated `HorizonControlPoints`) |
-| - | Schema-existence cache poisoning → empty manifests | `isSchemaRegistered` only caches definitive answers (200 registered / 404 not-registered); transient auth/server failures (401/403/5xx) are treated as "assume present" and no longer cached, so a single stale-token schema lookup can no longer silently drop every WPC/MasterData/ReferenceData record until process restart |
-| - | Schema-compatibility pass could empty a fully-converted manifest | The post-assembly schema-compat pass now reverts to the pre-pass records (and warns) when a normalize would drop **100%** of a non-empty `MasterData`/`ReferenceData`/`WorkProductComponents` array, so a mis-resolving schema service can no longer ship an empty manifest despite a successful conversion. `X-Manifest-Build-Diagnostics` gains `assembled`, `schemaCompat`, `finalCounts`, and `osduUrl` to pinpoint where records are dropped |
-| - | Stale `GET /health/info` example in OpenAPI/Swagger docs | The `ClientInfoDto` schema example advertised a 2023 `version`/`commitId`/`commitTime`/`buildTime` (and a `commitId` that violated its own hex pattern); examples now reflect the real build-identity shape and the timestamp pattern accepts timezone-offset (`+`) values |
-| - | `GET /dataspaces/{id}/deleted` hung forever on a missing dataspace | A server `ProtocolException` (e.g. `ENOT_FOUND`) to a `GetDeletedResources` request is now offered to the deleted-resources handler as well as the resources handler, so the request rejects with the proper HTTP error instead of waiting for the response timeout |
-| - | Schema-compat pass wasted a round-trip storm when the schema service has nothing registered | When the pre-warm probe shows **every** distinct kind returns a definitive `404`, the normalize pass is now skipped wholesale (no per-record `resolveKind`, no drop-then-revert churn) and `X-Manifest-Build-Diagnostics.schemaCompat` reports `skipped:true`. Transient/unreachable errors are treated as "assume present" (never `false`), so a flaky OSDU cannot trip the skip |
-| - | Large-dataspace manifest builds dropped mid-flight (HTTP 000/500) | The core-plus Istio `VirtualService` route now sets `timeout: 300s`; the mesh default (~15s) was severing long linear builds (ETP fetch + convert per object) before completion |
-
----
-
-## 7. Behavioral Changes ⚠️
-
-**Highlights:** manifest builds now reject multi-dataspace requests with `400`
-and always emit a WorkProduct.
-
-These may affect existing consumers.
-
-| Change | Old behavior | New behavior | Workaround |
-| --- | --- | --- | --- |
-| **Manifest scope** ([!373](https://community.opengroup.org/osdu/platform/domain-data-mgmt-services/reservoir/open-etp-client/-/merge_requests/373)) | Multi-dataspace requests produced one manifest | `POST /manifests/build` returns `400` for >1 dataspace | Build one manifest per dataspace |
-| **WorkProduct emission** | WPCs could be dropped by the DAG | WorkProduct always emitted so WPCs ingest | - |
-| **Default manifest filter** ([!311](https://community.opengroup.org/osdu/platform/domain-data-mgmt-services/reservoir/open-etp-client/-/merge_requests/311)) | All RESQML types included | Types **and** properties included by default; filtering opt-in via `typePatterns` and `propertyFilter` (`all`/`canonical`/`none`); CRS always included | Pass `typePatterns` / `propertyFilter` to narrow |
-| **Lineage / PropertySet** | Lineage Activity + PropertySet containers emitted | Dropped by default (dangling-reference sources) | Adjust `excludePatterns` to re-include |
-| **Grid2d routing** | Depth-domain Grid2d + HorizonInterpretation → GenericRepresentation | → StructureMap if kind defined | - |
-| **DELETE locked dataspace** ([#130](https://community.opengroup.org/osdu/platform/domain-data-mgmt-services/reservoir/open-etp-client/-/issues/130)) | 204 (silent success) | 403 | Unlock before delete |
-| **Protocol negotiation** ([!289](https://community.opengroup.org/osdu/platform/domain-data-mgmt-services/reservoir/open-etp-client/-/merge_requests/289)) | `RDMS_ETP_EXTENDED_PROTOCOLS` env var | Auto-negotiated, env var removed | - |
-| **Dataspace ACL override** ([!207](https://community.opengroup.org/osdu/platform/domain-data-mgmt-services/reservoir/open-etp-client/-/merge_requests/207)) | ETP customData always overrode pre-configured ACLs | Pre-configured ACLs take priority | - |
-| **Clone re-identify** | `clone?reidentify=true` on a server that cannot copy dataspace content silently returned an identity-preserving clone | Now fails loud with `501 ENOTSUPPORTED` so callers do not get colliding UUIDs | Retry without `reidentify` for a reference snapshot |
-
----
-
-## 8. Known Issues & Authoring Gotchas
-
-**Highlights:** most of these are **EPC-authoring** pitfalls that surface as import or
-commit errors rather than client defects. They are collected here so an ingest failure is
-quick to diagnose.
-
-| Area | Symptom | Cause & workaround |
-| --- | --- | --- |
-| **Mixed DOR format** | `"N Missing reference(s)"` on `CommitTransaction` | A v2.0.1 `<eml:ContentType>…type=obj_TypeName</eml:ContentType>` DOR left inside a v2.2 EPC resolves against `TypeName` (no `obj_`) and cannot match a stored object. Convert **all** DORs to the v2.2 form (`<eml:Uuid>` + `<eml:QualifiedType>resqml22.TypeName</eml:QualifiedType>`) before upload. |
-| **`<Default Extension="xml">`** | Server misidentifies object types / parse issues | A `<Default Extension="xml">` entry in `[Content_Types].xml` overrides every per-part `<Override>`. Use `<Override>` entries only. |
-| **ETP interop URL** | WebSocket connect returns `404` | The interop ETP URL requires a **trailing slash**: `wss://<host>/api/reservoir-ddms-etp/v2/`. |
-| **`Error: Cannot read part: xml`** | Warning during ETP EPC import | Harmless - refers to an unrecognized `<Default Extension="xml">` entry; the import still succeeds. |
-| **Local Postgres port clash** | Docker-compose ETP server fails to bind `5432` | The host already runs PostgreSQL. Map an alternate port, e.g. `-p 5433:5432`. |
+## Breaking changes (post-M26 routes only)
+
+Routes introduced after M26 (0.29) were not frozen; M28 folds them. M26 routes
+are untouched. Old paths answer `404`.
+
+| Removed | Use instead |
+|---|---|
+| `GET …/arrays/{path}/{stats\|reduce\|where\|compute}`, `POST …/arrays/{where-multi\|arith}`, `POST …/compute/batch`, `POST /dataspaces/{ds}/arrays/compute` | `POST /query/arrays` (`op`, `dataspaceId`, optional `async`, `batches`) |
+| `/query/objects/find`, `/query/graph/search`, `POST /witsml/query` | `POST /query/resources/find` (`includeContent`, `includeEdges`, `titleContains`, `uuids`, `skip`, `top`) |
+| `/query/growing/{metadata\|range}`, `/query/channels/metadata` | `POST /query/growing` |
+| `POST /cypher`, `POST /sparql` | `POST /query/graph` with `language` |
+| `GET /compute/jobs*`, `GET /manifests/jobs/{id}` | `GET /jobs`, `GET\|DELETE /jobs/{id}` |
+| `/rdf/context`, `/rdf/ontology`, `/rdf/alignment` | `GET /rdf/{artifact}` |
+| `GET /pwls/*`, `POST /pwls/validate`, `POST /seismic/validate` | `GET /vocab/{pwls\|seismic}`, `PUT /vocab/pwls`, `POST /vocab/{v}/validate` |
+| `PUT /witsml/store`, `PUT …/wells/{trajectory\|logs\|markers}`, `PUT …/seismic/bingrid`, `POST …/wells/*/import` | `PUT /dataspaces/{ds}/import/{kind}` |
+| `PUT …/resources/tables/column-based` | `PUT …/resources?format=column-table` |
+| `PUT /dataspaces/{id}/copy` | `POST /dataspaces/{id}/clone?intoExisting=true` |
+| `POST /dataspaces/{id}/epc/upload` | `PUT /dataspaces/{id}/epc` |
+| `GET /dataspaces/{id}/deleted` | `GET …/resources/all?deleted=true` |
+| `GET …/resources/{type}/{guid}/rdf` | `GET …/resources/{type}/{guid}?$format=turtle\|jsonld\|ntriples\|csv\|graphml` |
+| `GET /health/{capabilities\|converters}` | `GET /info?include=capabilities,converters` |
+| `/ddms/v3/*` Wellbore-DDMS-shaped shim | `PUT /dataspaces/{ds}/import/{logs\|trajectory}` with body `id` |
+
+Deprecated, still served with `Deprecation` + `Link: rel="successor-version"`
+headers: `GET /health/info` (→ `GET /info`), `GET …/graph/all|…/targets|…/sources`
+(→ `GET …/resources/all?edges=true`).
+
+Swagger is regrouped into Health, Dataspaces, Resources, Query, Write, Domain
+(Well, PWLS, Seismic) and a trailing Deprecated section. `POST /graphql` is
+served under the REST base path (`$API/graphql`); the bare `/graphql` remains
+an alias for standalone deployments.
+
+## Discovery and drill-down
+
+| Route | Protocol | Body |
+|---|---|---|
+| `POST /query/resources/find` | DiscoveryQuery 13 (Discovery 3 fallback) | `uri` (string or array), `scope: targets\|sources`, `depth`, `dataObjectTypes`, `modifiedSince`, `titleContains`, `uuids`, `skip`, `top`, `includeContent` (+`format: xml\|json`), `includeEdges`, `countObjects` |
+| `POST /query/growing` | GrowingObject 6, ChannelSubscribe 21 | `uri`; `startIndex`/`endIndex` (+`includeOverlapping`) for parts; `includeChannels` for curve metadata |
+
+Response of `find`: `{ total, resources[{ uri, dataObjectType, uuid, … , data? }], links? }`.
+`growing` answers `501` when the store lacks protocol 6 (or 21).
+
+```http
+POST $API/query/resources/find
+{ "uri": "eml:///dataspace('demo/Drogon')",
+  "dataObjectTypes": ["witsml21.ChannelSet"], "titleContains": "GR", "top": 20 }
+
+POST $API/query/growing
+{ "uri": "eml:///dataspace('demo/Drogon')/witsml21.ChannelSet(…)", "includeChannels": true }
+
+POST $API/query/growing
+{ "uri": "…/witsml21.Trajectory(…)", "startIndex": 1000, "endIndex": 1500 }
+```
+
+SDK: `rddms.query.findResources(opts)`, `rddms.query.growing(opts)`.
+
+## Graph queries
+
+All three evaluate read-only against a pre-fetched in-memory graph (10-hop cap).
+
+| Language | Route | Use |
+|---|---|---|
+| GraphQL | `POST $API/graphql` | retrieval by shape; `targets(depth, scope)`, `sources(depth)`, edge `role`, array compute fields |
+| openCypher | `POST /query/graph` `{ language: "cypher" }` | connectivity: `MATCH … RETURN`, variable-length paths, `WHERE`, `ORDER BY`, `SKIP`, `LIMIT`, `$params` |
+| SPARQL 1.1 | `POST /query/graph` `{ language: "sparql" }` | `SELECT` / `ASK` / `CONSTRUCT` / `DESCRIBE` over the triples `/rdf/*` emits; `format: json\|turtle\|jsonld` |
+
+Writes, `WITH`/`UNWIND`/`CALL`/`OPTIONAL MATCH` (Cypher) and `OPTIONAL`/`UNION`/
+`MINUS`/`BIND`/`VALUES`/`GROUP BY`/`SERVICE` (SPARQL) answer `400`.
+
+Edge `role` = the DOR field name on the source object when the store reports it
+(`RepresentedInterpretation`, `InterpretedFeature`, `SupportingRepresentation`),
+otherwise inferred from the RESQML tier chain.
+
+```graphql
+query {
+  resource(uri: "eml:///dataspace('demo')/resqml20.obj_IjkGridRepresentation(…)") {
+    targets(depth: 3) { uri dataObjectType }
+    stats(pathInResource: "/RESQML/…/values", bins: 10, rangeLo: 0, rangeHi: 0.4) { count mean p50 histogram }
+  }
+  screen(dataspaceUri: "eml:///dataspace('demo')",
+         filters: [{ titleContains: "poro", operator: "GT", threshold: 0.1 },
+                   { titleContains: "SW",   operator: "LT", threshold: 0.5 }])
+  { count components bodyCount bci bcj bck }
+}
+```
+
+```http
+POST $API/query/graph
+{ "language": "cypher", "dataspaceUri": "eml:///dataspace('demo/Drogon')",
+  "query": "MATCH p = (g {id: $gridId})-[*1..5]-(x) RETURN p", "parameters": { "gridId": "0c8a…" } }
+
+POST $API/query/graph
+{ "language": "sparql", "dataspaceUri": "eml:///dataspace('demo/Drogon')",
+  "query": "SELECT ?name WHERE { ?p rddms:supportingRepresentation ?g . ?g a rddmst:resqml20.IjkGridRepresentation . ?p rdfs:label ?name }" }
+```
+
+Pre-declared SPARQL prefixes: `rdf`, `rdfs`, `xsd`, `dcterms`,
+`rddms: <https://rddms.opengroup.org/ontology#>`, `rddmst: <https://rddms.opengroup.org/type#>`.
+SDK: `rddms.cypher.run()`, `rddms.sparql.run()`.
+
+## Server-side array compute
+
+`POST /query/arrays` asks the store to reduce an array; only the summary crosses
+the wire. `501` when the store lacks the extension (detect up front via the
+`supportedArrayExtensions` capability in `GET /info?include=capabilities`).
+
+| `op` | Parameters | Result |
+|---|---|---|
+| `stats` | `rangeLo`, `rangeHi`, `bins` | count, nullCount, min, max, mean, stddev (population), sum, `inRangeCount`, `histogram[]`, `p10/p50/p90` |
+| `reduce` | `reducer: sum\|mean\|min\|max\|count\|net`, `k0`, `k1`, range, `cellDz` | `[nj, ni]` column map (`map`, `ni`, `nj`) |
+| `where` | `rangeLo`, `rangeHi` | count, ijk bounding box, ijk centroid |
+| `where-multi` | `predicates[{ target, rangeLo, rangeHi }]` (≤ 16, same shape) | intersection count, bbox, centroid, `components`, largest 6-connected body (`bodyCount`, `bci/bcj/bck`) |
+| `arith` | expression over arrays | derived array |
+
+Add `"async": true` for a `202` job. Guards: `400` bad range/op/K-zone,
+`404` missing array, `412` shape mismatch in `where-multi`.
+
+```http
+POST $API/query/arrays
+{ "dataspaceId": "demo/Drogon", "op": "stats",
+  "target": { "dataObjectType": "resqml20.obj_ContinuousProperty", "guid": "…", "pathInResource": "/RESQML/…/values" },
+  "rangeLo": 0.1, "rangeHi": 0.4, "bins": 20 }
+
+POST $API/query/arrays
+{ "dataspaceId": "demo/Drogon", "op": "reduce", "reducer": "net", "cellDz": 2.0,
+  "target": { … }, "rangeLo": 0.1, "rangeHi": 1, "k0": 0, "k1": 12 }
+```
+
+SDK: `ResqmlClient.getDataArray{Stats,Reduce,Where,WhereMulti}()`; the RESQML
+`GenericProperty` statistics, the `WellLog` depth range and the ProdML
+`ProductionValues` summary converters use the reducer first and fall back to a
+client-side pass when it is absent.
+
+Windowed reads: `GET …/arrays/{path}?starts=&counts=` returns an N-D subarray;
+`Accept: application/octet-stream` or `?format=binary` returns raw bytes with
+`x-array-dtype` / `x-array-dimensions` headers (M27 spelled them `X-Array-Type` /
+`X-Array-Dimensions`).
+
+## Jobs
+
+Every route accepting `async: true` (`POST /query/arrays`, `POST /manifests/build`,
+`POST /dataspaces/{id}/clone` with `Remote.Async`) answers `202` with the same job
+view `{ id, type, status, progress, result }`.
+
+```http
+GET    $API/jobs?type=manifest-build&status=running
+GET    $API/jobs/{id}            # 404 for unknown or evicted ids
+DELETE $API/jobs/{id}
+```
+
+Limits: `RDMS_COMPUTE_JOB_CONCURRENCY`, `RDMS_COMPUTE_JOB_TTL_MS`, `RDMS_COMPUTE_JOB_MAX`.
+SDK: `rddms.jobs.list()`, `.get()`, `.cancel()`.
+
+## Clone and copy
+
+**Object clone** — `POST /dataspaces/{id}/resources/{type}/{guid}/clone`
+`{ sourcesDepth?: 0..10, dataObjectTypes?: [] }` copies the object and the
+objects referencing it inside the same dataspace: new UUIDs, rewritten
+references, duplicated arrays. `201` with the copy URIs; `400` unknown root;
+`501` store without StoreOSDU 2404. Runs in the caller's `?transactionId=` or
+one the gateway opens and commits.
+
+**Store-to-store dataspace copy** — `POST /dataspaces/{id}/clone` with `Remote`:
+
+```json
+{ "DataspaceId": "demo/Drogon",
+  "Remote": { "Store": "backup", "Direction": "to", "CreateTarget": true, "TimeoutMs": 600000, "Async": false } }
+```
+
+The receiving store pulls from the sender (DataspaceOSDU 2424). Target must exist
+and be empty (`412`) unless `CreateTarget`. Configure remotes with
+`RDMS_REMOTE_TARGETS='{"backup":{"url":"…","storeUrl":"…","partition":"…"}}'`
+and `RDMS_ETP_PEER_URL` (how remotes reach this store). `501` when the triggered
+store lacks 2424, `504` on store-side timeout.
+
+**Local clone** — `POST /dataspaces/{id}/clone?intoExisting=true` (body
+`DataspaceId` = existing target).
+
+SDK: `rddms.resources.clone()`, `rddms.dataspaces.clone()`.
+
+## Writing objects and arrays
+
+Grids, properties, horizons, faults and framework interpretations are written as
+RESQML objects plus arrays; the SDK builders (`parseGrdecl`, `buildIjkGrid`,
+`buildHdfProxy`, `buildGrid2d`, `buildPointSet`, `buildPolylineSet`,
+`buildStratigraphicColumn`, `buildRockFluidModel`, `buildGridConnectionSet`,
+`buildBlockedWellbore`, `buildRegionSet`, …) compose them client-side.
+
+```ts
+const proxy = builders.buildHdfProxy({ version: "2.0.1" });
+const grid  = builders.buildIjkGrid({ title, hdfUuid: proxy.uuid, crsUuid, grid: builders.parseGrdecl(deck) });
+await rddms.model.put(ds, { objects: [proxy.object], parts: [grid] });   // one batch: container + grid
+```
+
+| Route | Purpose |
+|---|---|
+| `PUT /dataspaces/{ds}/resources` | JSON/XML objects. `?validate=true\|strict` also runs the array-contract preflight (referenced arrays resolved and compared with stored metadata; missing = warning, count/type mismatch = error, `400` under `strict`). Store rejections map to `400`/`412` with the store message. |
+| `PUT /dataspaces/{ds}/resources/arrays` | JSON batch: `Data` as numbers or base64, `Starts`/`Counts` for subarrays, `null` → NaN. |
+| `PUT /dataspaces/{ds}/resources/{type}/{guid}/arrays/{path}` | One array as `application/octet-stream` with `?arrayType=&dimensions=` (+ `starts`/`counts`); empty body pre-allocates. |
+| `PUT /dataspaces/{ds}/resources?format=column-table` | Column-based table → EML 2.3 `ColumnBasedTable` (one `PropertyKind`-bound column per curve, values as external arrays). |
+| `PUT /dataspaces/{id}/epc` | EPC (+ HDF5) upload; `?autoIngest` builds and ingests the manifest. |
+
+Arrays need their container object (`EpcExternalPartReference`) in the same or an
+earlier transaction. The lock routes answer `409` when the dataspace is already in
+the requested state. `RDMS_COMMIT_BATCH_SIZE=0` uploads an EPC in a single
+transaction (required on stores that enforce the orphan-array rule, see below).
+
+## Well and seismic ingest (`PUT /dataspaces/{ds}/import/{kind}`)
+
+Writes auto-open and commit a transaction unless `?transactionId=` is given.
+
+| `kind` | Input | Output |
+|---|---|---|
+| `witsml` | WITSML 2.1 object (XML/JSON); optional `arrays[{ mnemonic, dimensions, data \| base64, arrayType?, containerUuid? }]` | Object stored; inline sample data above 64 KiB (or `?override=true`) externalised to ETP arrays, N-D shapes preserved |
+| `trajectory` | WITSML 2.1 `Trajectory`, or body `{ id }` = Wellbore DDMS trajectory record | `WellboreTrajectoryRepresentation` + `MdDatum` + `WellboreInterpretation`/`Feature`; minimum-curvature geometry when stations lack positions |
+| `logs` | `{ id, version?, wellboreUuid?, wellUuid?, originator? }` = Wellbore DDMS `WellLog` | WITSML 2.1 `ChannelSet` with channel arrays, `Well`/`Wellbore` anchors with deterministic UUIDs and the OSDU id as `osdu` alias |
+| `markers` | marker frame spec (MD picks, interpretation by uuid / SRN / title) | `WellboreMarkerFrameRepresentation` + one `WellboreMarker` per pick |
+| `bingrid` | OSDU P6/98 `SeismicBinGrid` (`?version=`) | `SeismicLatticeFeature` + `GenericFeatureInterpretation` + `Grid2dRepresentation` (metadata only) |
+
+```bash
+curl -X PUT "$API/dataspaces/demo%2Ffield/import/logs" -H "Authorization: Bearer $TOK" -H "data-partition-id: osdu" \
+     -H 'content-type: application/json' -d '{"id":"osdu:work-product-component--WellLog:…"}'
+curl -X PUT "$API/dataspaces/demo%2Ffield/import/markers" … -d @markers.json
+```
+
+`RDMS_WDMS_PATH` (default `/api/os-wellbore-ddms/ddms/v3`) is resolved against
+`RDMS_OSDU_URL`; the caller's bearer and partition are forwarded. Missing record
+`404`, record without curves/bulk `400`.
+
+LAS/CSV/DLIS conversion (`lasToWitsmlChannelSetXml`) emits one schema-complete
+`ChannelSet` with inline `Channel`s and the mandatory `Index`.
+
+## PWLS vocabulary
+
+`GET /vocab/pwls` lists the catalog (`status` counts included);
+`GET /vocab/pwls?mnemonic=GR&vendor=&uom=&include=hierarchy` resolves one
+mnemonic; `PUT /vocab/pwls` loads a vendor catalog (additive, per `Company Name`;
+Schlumberger bundled, Halliburton/Baker Hughes column spellings accepted);
+`POST /vocab/pwls/validate` checks a curve list.
+
+Resolution: one vendor or all vendors agree → `matchedVia: vendor`; vendors
+disagree → `vendor` hint, then a dimensionally compatible `uom` hint, otherwise
+`matchedVia: ambiguous` with `candidates[]`. Intuitive aliases (`INC`, `AZM`,
+`EAST`, `NORTH`, `DOD`) resolve as a fallback.
+
+Ingest guard on `import/witsml`: `RDMS_PWLS_VALIDATION=off|warn|reject`
+(default `off`; body override `pwlsValidation`, vendor from `pwlsVendor` or
+`serviceCompany`). `warn` logs, `reject` answers `422` for unknown mnemonics;
+ambiguity never rejects. Verdict echoed as `pwls: { mode, vendor, unknownMnemonics, ambiguousMnemonics, warnings }`.
+
+## EPC export
+
+`GET /dataspaces/{id}/epc?uuids=a,b&includeReferences=true` writes a
+self-contained `.epc` (OPC zip with embedded HDF5, `_rels` written) covering the
+dependency closure of the seeds, or the whole dataspace when `uuids` is omitted.
+`404` for an unknown dataspace. SDK: `rddms.epc.download()`.
+
+## Manifest build (`POST /manifests/build`)
+
+| Option | Effect |
+|---|---|
+| `uris` | dataspace URI(s) or specific objects |
+| `followReferences` | expand selected objects to their transitive closure, emitted as first-class records |
+| `excludePatterns` | type wildcards (`*Activity`) or kind aliases: `wells`, `wellbores`, `logs`, `markers`, `trajectories`, `properties`, `activities`, `grids`, `seismic`, `interpretations`, `representations`, `features` |
+| `typePatterns`, `propertyFilter` | inclusion filters (CRS always kept) |
+| `ingest: "records" \| "workflow"` | build and ingest in one call: direct Storage `PUT` or Workflow `Osdu_ingest`; `catalogIngestion` in the response |
+| `async: true` | `202` job; `result.manifest`, `result.diagnostics` |
+
+```jsonc
+{ "uris": ["eml:///dataspace('demo/Drogon')/resqml20.obj_TriangulatedSetRepresentation(a3f3…)"],
+  "followReferences": true, "excludePatterns": ["wells", "logs"], "ingest": "records" }
+```
+
+Converters added: ProdML 2.3 `ProductVolume`, `AssetProductionVolumes` →
+`ProductionValues:1.1.1`; `ProductionWellTests`, `WellProductionParameters`,
+`Report`, `ReportingEntity` → `GenericRepresentation:1.2.0`. `GenericProperty`
+records carry `RealizationIndices` from scalar and inline integer arrays.
+`LocalModelCompoundCrs` fills the geodetic identity; `RDMS_PREFERRED_CT=
+sourceEpsg:ctEpsg,…` pins the datum-shift operation (BoundProjected record) when set.
+
+## Collaboration projects (PWS)
+
+The implicit per-dataspace `CollaborationProject` record and the `x-collaboration`
+header on every OSDU call are gone. `x-collaboration` (`id=<uuid>,application=<app>`,
+bare uuid accepted) is a pass-through on `POST /manifests/build`,
+`PUT /dataspaces/{id}/epc?autoIngest` and the ingest routes, sent only on
+collaboration-scoped Storage calls, never on reference-data lookups.
+
+```http
+POST $API/dataspaces/demo%2FDrogon/collaboration
+{ "membership": "wip",     "uris": ["eml:///dataspace('demo/Drogon')"] }   # ingest under the project namespace
+POST $API/dataspaces/demo%2FDrogon/collaboration
+{ "membership": "trusted", "uris": ["…"] }                                   # assign existing records (412 lists missing ids)
+GET  $API/dataspaces/demo%2FDrogon/collaboration                             # project, resources, wipResources
+```
+
+The project is `project` from the body, else the binding stored in the dataspace
+`CustomData.collaborationProject`, else a uuid-v5 project of the dataspace name
+created in PWS with the dataspace ACL/legal tags. Requires `RDMS_OSDU_URL` with
+`/api/pws/v1`; `424` when PWS is unreachable.
+
+## Service info and tooling
+
+- `GET /info?include=capabilities,converters` — service info, ETP capability
+  document, registered EnergyML→OSDU converters.
+- `npm run openAPI` writes `swagger.json`, `openapi.json` and `openapi.yaml` from
+  one Nest document; `npm run build` runs it.
+- Write errors carry the store code and message (`400` invalid object/URI, `404`
+  unknown dataspace, `409` lock conflict, `412` missing reference / orphan array).
+
+## Known limitations
+
+- EPC + HDF5 upload on a store enforcing the orphan-array rule: arrays are
+  committed with their container batch, not their owner's; use
+  `RDMS_COMMIT_BATCH_SIZE=0` (single transaction) until #247 is fixed.
+- Protocol 21 `SubscribeChannels` is `ENOTSUPPORTED` server-side;
+  `POST /query/growing` with `includeChannels` is discovery only. Protocol 7
+  (GrowingObjectNotification) is not implemented.
+- Against a server without DiscoveryQuery 13 / GrowingObject 6 /
+  ChannelSubscribe 21 / StoreOSDU 2404 / DataspaceOSDU 2424 / array extensions,
+  the corresponding routes answer `501`; the rest of the client is compatible
+  with an M27 server.
+- An existing dataspace on `POST /dataspaces` is reported by the store as
+  `EINVALID_ARGUMENT` and answered `400` (not `409`).

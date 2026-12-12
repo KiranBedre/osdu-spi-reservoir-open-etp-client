@@ -1,0 +1,33 @@
+meta {
+  name: W17 GR Array Reflects Version 2
+  type: http
+  seq: 17
+}
+
+get {
+  url: {{host}}/dataspaces/{{wellsDataspaceId}}/resources/witsml21.ChannelSet/9629c69f-47f0-533d-941e-93728dabf5de/arrays/{{wdmsGrArrayPath}}
+  body: none
+  auth: none
+}
+
+headers {
+  data-partition-id: {{data-partition-id}}
+  Authorization: Bearer {{access_token}}
+}
+
+docs {
+  T-W2.2 bulk oracle: GR[7] now equals the v2 value 999.5 and differs from what
+  W15 saw.
+}
+
+tests {
+  test("status is 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+
+  test("GR row 7 is the v2 value", function () {
+    const data = res.getBody().data.data;
+    expect(data[7]).to.equal(999.5);
+    expect(data[7]).to.not.equal(Number(bru.getVar("wdmsGrV1Row7")));
+  });
+}

@@ -14,6 +14,7 @@ import { ApolloDriver, ApolloDriverConfig } from "@nestjs/apollo";
 
 import { EtpLoaders, GqlContext } from "./context";
 import { RootQueryResolver, ResourceFieldResolver } from "./graphql.resolver";
+import { graphqlRoutePath } from "../../common/config";
 
 import logging from "../../common/Logging";
 const logger = logging.getLogger("EtpClient");
@@ -22,11 +23,11 @@ const logger = logging.getLogger("EtpClient");
     imports: [
         GraphQLModule.forRoot<ApolloDriverConfig>({
             driver: ApolloDriver,
-            autoSchemaFile: true, // code-first: generate schema in memory
+            autoSchemaFile: "src/schema.gql", // code-first: emit a committed, diffable SDL snapshot
             sortSchema: true,
             playground: process.env.NODE_ENV !== "production",
             introspection: true,
-            path: "/graphql",
+            path: graphqlRoutePath,
 
             // Per-request context factory: extract auth, create loaders, cleanup
             context: ({ req, res }: { req: any; res: any }): GqlContext => {

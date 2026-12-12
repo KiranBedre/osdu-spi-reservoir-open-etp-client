@@ -14,23 +14,31 @@
 # limitations under the License.
 # ============================================================================
 """
-RDDMS Manifest Ingestion DAG - Osdu_ingest compatible.
+RDDMS Manifest Ingestion DAG - Osdu_ingest compatible fallback.
 
-This DAG processes an OSDU manifest produced by the RDDMS manifest builder
-and ingests all records into the OSDU Storage Service. It follows the same
-interface as the standard Osdu_ingest workflow so that it can be triggered
-via the Workflow Service:
+Lightweight stand-in for the standard ``Osdu_ingest`` workflow on OSDU
+instances that do not ship the manifest-ingestion DAGs: it takes an OSDU
+manifest (as built by the RDDMS gateway ``POST /manifests/build``) and PUTs
+all records to the Storage Service (schema-only QC). It accepts the same
+envelope the gateway sends in ``ingest=workflow`` mode so it can be registered
+under the configured workflow name:
 
-    POST /api/workflow/v1/workflow/Osdu_ingest/workflowRun
+    POST /api/workflow/v1/workflow/Osdu_ingest_rddms/workflowRun
     {
       "executionContext": {
+        "Payload": { "AppKey": "rddms", "data-partition-id": "osdu" },
         "manifest": { ... }
       }
     }
 
 The manifest is expected to be a standard OSDU Manifest:1.0.0 structure
 containing Data (Datasets, WorkProductComponents, WorkProduct),
-MasterData, and ReferenceData arrays.
+MasterData, and ReferenceData arrays. Records are pushed as-is: kind
+remapping, schema registration and ACL/legal stamping are the gateway's job.
+
+Configuration: Airflow Variables OSDU_URL, DATA_PARTITION_ID, OSDU_TOKEN;
+``executionContext.Payload['data-partition-id']`` and ``executionContext.osdu_url``
+/ ``token`` override them per run.
 
 Deployment:
   Copy this file to the Airflow DAGs folder on the OSDU Airflow instance,
@@ -44,6 +52,7 @@ from datetime import timedelta
 from typing import Any
 
 from airflow import DAG
+from airflow.exceptions import AirflowFailException
 from airflow.operators.python import PythonOperator
 from airflow.models import Variable
 from airflow.utils.dates import days_ago
@@ -72,7 +81,7 @@ default_args = {
 # ---------------------------------------------------------------------------
 
 def extract_manifest(**context: Any) -> dict:
-    """Extract manifest from the DAG run configuration."""
+    """Extract manifest + per-run connection overrides from the DAG run conf."""
     dag_run = context["dag_run"]
     conf = dag_run.conf or {}
 
@@ -80,18 +89,25 @@ def extract_manifest(**context: Any) -> dict:
     manifest = execution_context.get("manifest")
 
     if not manifest:
-        raise ValueError(
+        raise AirflowFailException(
             "No manifest found in DAG run conf. "
             "Expected conf.executionContext.manifest or conf.manifest"
         )
 
+    payload = execution_context.get("Payload") or {}
     logger.info(
-        "Manifest extracted: %d WPCs, %d MasterData, %d ReferenceData",
+        "Manifest extracted (AppKey=%s): %d WPCs, %d MasterData, %d ReferenceData",
+        payload.get("AppKey"),
         len(manifest.get("Data", {}).get("WorkProductComponents", [])),
         len(manifest.get("MasterData") or []),
         len(manifest.get("ReferenceData") or []),
     )
-    return manifest
+    return {
+        "manifest": manifest,
+        "partition": payload.get("data-partition-id") or execution_context.get("partition"),
+        "osdu_url": execution_context.get("osdu_url"),
+        "token": execution_context.get("token"),
+    }
 
 
 def collect_records(manifest: dict) -> list[dict]:
@@ -123,25 +139,26 @@ def get_auth_headers(partition: str, token: str) -> dict[str, str]:
 def ingest_records(**context: Any) -> dict:
     """Push records to OSDU Storage Service in batches."""
     ti = context["ti"]
-    manifest = ti.xcom_pull(task_ids="extract_manifest")
+    extracted = ti.xcom_pull(task_ids="extract_manifest") or {}
+    manifest = extracted.get("manifest")
 
     if not manifest:
-        raise ValueError("No manifest available from extract_manifest task")
+        raise AirflowFailException("No manifest available from extract_manifest task")
 
     records = collect_records(manifest)
     if not records:
         logger.info("No records to ingest")
         return {"recordCount": 0, "status": "completed"}
 
-    # Get configuration
-    osdu_url = Variable.get("OSDU_URL", default_var="")
-    partition = Variable.get("DATA_PARTITION_ID", default_var="osdu")
-    token = Variable.get("OSDU_TOKEN", default_var="")
+    # Configuration: per-run overrides (gateway Payload) win over Variables
+    osdu_url = (extracted.get("osdu_url") or Variable.get("OSDU_URL", default_var="")).rstrip("/")
+    partition = extracted.get("partition") or Variable.get("DATA_PARTITION_ID", default_var="osdu")
+    token = extracted.get("token") or Variable.get("OSDU_TOKEN", default_var="")
 
     if not osdu_url:
-        raise ValueError("Airflow Variable 'OSDU_URL' not configured")
+        raise AirflowFailException("Airflow Variable 'OSDU_URL' not configured")
     if not token:
-        raise ValueError("Airflow Variable 'OSDU_TOKEN' not configured")
+        raise AirflowFailException("Airflow Variable 'OSDU_TOKEN' not configured")
 
     headers = get_auth_headers(partition, token)
     storage_url = f"{osdu_url}/api/storage/v2/records"
@@ -166,7 +183,8 @@ def ingest_records(**context: Any) -> dict:
             total_pushed += count
             logger.info("Batch %d: pushed %d records", batch_num, count)
         except requests.exceptions.RequestException as e:
-            msg = f"Batch {batch_num} failed: {e}"
+            body = getattr(getattr(e, "response", None), "text", "") or ""
+            msg = f"Batch {batch_num} failed: {e} {body[:500]}"
             logger.error(msg)
             errors.append(msg)
 
@@ -177,6 +195,9 @@ def ingest_records(**context: Any) -> dict:
         "errors": errors[:10] if errors else None,  # cap error list
     }
     logger.info("Ingestion complete: %d/%d records pushed", total_pushed, len(records))
+    if errors:
+        # surface the degraded run to the Workflow Service (status=failed)
+        raise AirflowFailException(json.dumps(result)[:2000])
     return result
 
 

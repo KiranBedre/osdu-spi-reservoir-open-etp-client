@@ -1,0 +1,38 @@
+meta {
+  name: W09 ChannelSet Arrays
+  type: http
+  seq: 9
+}
+
+get {
+  url: {{host}}/dataspaces/{{wellsDataspaceId}}/resources/witsml21.ChannelSet/9629c69f-47f0-533d-941e-93728dabf5de/arrays
+  body: none
+  auth: none
+}
+
+headers {
+  data-partition-id: {{data-partition-id}}
+  Authorization: Bearer {{access_token}}
+}
+
+docs {
+  T-W1.4 bulk. Four arrays: DEPTH, GR, RHOB [50] and the 2-column WF [50,2]
+  (split-orient columns WF[0], WF[1] regrouped). Records the GR path for the
+  version comparison in W14-W15.
+}
+
+tests {
+  test("status is 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+
+  test("four arrays with the WDMS row count", function () {
+    const arrays = res.getBody();
+    expect(arrays.length).to.equal(4);
+    const dims = arrays.map(a => a.dimensions.join("x")).sort();
+    expect(dims).to.deep.equal(["50", "50", "50", "50x2"]);
+    const gr = arrays.find(a => /GR/i.test(a.uid.pathInResource) && a.dimensions.length === 1);
+    expect(gr, "GR array").to.not.equal(undefined);
+    bru.setVar("wdmsGrArrayPath", encodeURIComponent(gr.uid.pathInResource));
+  });
+}

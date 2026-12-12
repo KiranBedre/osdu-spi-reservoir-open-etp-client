@@ -1,0 +1,60 @@
+meta {
+  name: Build And Ingest Workflow
+  type: http
+  seq: 4
+}
+
+post {
+  url: {{host}}/manifests/build
+  body: json
+  auth: none
+}
+
+headers {
+  data-partition-id: {{data-partition-id}}
+  Authorization: Bearer {{access_token}}
+}
+
+body:json {
+  {
+    "uris": ["eml:///dataspace('{{seededDataspaceIdRaw}}')"],
+    "ingest": true,
+    "registerMissingSchemas": true
+  }
+}
+
+docs {
+  ## Build & ingest (workflow mode)
+
+  `ingest: true` (= `"workflow"`, the default mode) builds the manifest and
+  submits it to the OSDU `Osdu_ingest` workflow in the same call. The result
+  is returned next to the manifest as `catalogIngestion`.
+
+  - Connected OSDU: `status: submitted`, `mode: workflow`, `workflowRunId`.
+  - No OSDU configured (CI stack): `status: skipped` - the manifest is still
+    returned, so this request is valid in both environments.
+}
+
+tests {
+  test("status is 200 or 201", function () {
+    expect(res.getStatus()).to.be.oneOf([200, 201]);
+  });
+
+  test("manifest body is returned alongside the ingestion result", function () {
+    const body = res.getBody();
+    expect(body).to.have.property("Data");
+    expect(body).to.have.property("catalogIngestion");
+  });
+
+  test("catalogIngestion reports workflow mode or skipped", function () {
+    const ci = res.getBody().catalogIngestion;
+    expect(ci).to.have.property("status");
+    if (ci.status === "skipped") {
+      return;
+    }
+    expect(ci.mode).to.equal("workflow");
+    expect(ci.status).to.equal("submitted");
+    expect(ci.workflowRunId).to.be.a("string").and.not.empty;
+    bru.setVar("manifest_workflow_run_id", ci.workflowRunId);
+  });
+}

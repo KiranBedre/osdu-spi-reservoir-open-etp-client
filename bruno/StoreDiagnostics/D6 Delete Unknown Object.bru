@@ -1,0 +1,28 @@
+meta {
+  name: D6 Delete Unknown Object
+  type: http
+  seq: 6
+}
+
+delete {
+  url: {{host}}/dataspaces/{{testDataspaceId}}/resources/resqml20.obj_TriangulatedSetRepresentation/4d1a6c0e-0d1b-4b7e-9c3a-5f2e8a7b0001
+  body: none
+  auth: none
+}
+
+headers {
+  data-partition-id: {{data-partition-id}}
+  Authorization: Bearer {{access_token}}
+}
+
+docs {
+  The object rejected in D1 was never stored. The generic DELETE route is
+  idempotent: the store answers a per-URI ENOT_FOUND ("Object not Found")
+  which the route does not escalate, so the caller sees 204.
+}
+
+tests {
+  test("status is 204 (idempotent delete)", function () {
+    expect(res.getStatus()).to.equal(204);
+  });
+}

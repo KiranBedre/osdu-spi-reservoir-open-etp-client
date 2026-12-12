@@ -1,0 +1,72 @@
+meta {
+  name: Put Well And Wellbore For Trajectory
+  type: http
+  seq: 3
+}
+
+put {
+  url: {{host}}/dataspaces/{{wellsDataspaceId}}/import/witsml
+  body: json
+  auth: none
+}
+
+headers {
+  data-partition-id: {{data-partition-id}}
+  Authorization: Bearer {{access_token}}
+}
+
+script:pre-request {
+  function uuid() {
+    return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function(c) {
+      var r = Math.random() * 16 | 0;
+      var v = c === 'x' ? r : (r & 0x3 | 0x8);
+      return v.toString(16);
+    });
+  }
+  ["wellsWellUuid", "wellsWellboreUuid", "wellsTrajectoryUuid"].forEach(function (k) { bru.setVar(k, uuid()); });
+  var createdAt = new Date().toISOString();
+  function citation(title) {
+    return { "$type": "eml23.Citation", "Title": title, "Originator": "RDDMS-CI", "Creation": createdAt, "Format": "rddms-sdk" };
+  }
+  req.setBody({
+    "json": [
+      {
+        "$type": "witsml21.Well",
+        "Uuid": bru.getVar("wellsWellUuid"),
+        "SchemaVersion": "2.1",
+        "Citation": citation("Bruno trajectory well"),
+        "Country": "Norway",
+        "TimeZone": "+01:00"
+      },
+      {
+        "$type": "witsml21.Wellbore",
+        "Uuid": bru.getVar("wellsWellboreUuid"),
+        "SchemaVersion": "2.1",
+        "Citation": citation("Bruno trajectory wellbore"),
+        "Well": {
+          "$type": "eml23.DataObjectReference",
+          "Uuid": bru.getVar("wellsWellUuid"),
+          "QualifiedType": "witsml21.Well",
+          "Title": "Bruno trajectory well"
+        }
+      }
+    ]
+  });
+}
+
+docs {
+  Seeds the WITSML 2.1 Well + Wellbore the trajectory fixture references. The
+  store rejects dangling DataObjectReferences at commit, so the Wellbore must
+  exist before `PUT /import/trajectory` is sent. UUIDs are minted per run.
+}
+
+tests {
+  test("status is 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+
+  test("both objects stored", function () {
+    const body = res.getBody();
+    expect(body).to.have.property("success", true);
+  });
+}

@@ -4,6 +4,7 @@ import type { SimpleJson } from "../mlTypes/XmlJsonUtil";
 
 import { OSDUContext } from "./OsduContext";
 import { ResqmlWorkProductComponent } from "./WorkProductComponent";
+import { wellboreMasterSrnFromDor } from "./MasterDataWellbore";
 
 import {
   Data,
@@ -38,14 +39,12 @@ export class WellboreTrajectoryRepresentationOSDU
     // FIRP: a 2.0.1 trajectory references its WellboreInterpretation via the
     // AbstractRepresentation.RepresentedInterpretation DOR (the 2.2 equivalent
     // is RepresentedObject).
-    const wellboreId = xml.RepresentedInterpretation
-      ? await WellboreTrajectoryRepresentationOSDU.dorToSrn(
-          ReservoirDMSUrl,
-          xml.RepresentedInterpretation,
-          client,
-          context
-        )
-      : undefined;
+    const wellboreId = await wellboreMasterSrnFromDor(
+      ReservoirDMSUrl,
+      xml.RepresentedInterpretation,
+      client,
+      context
+    );
 
     this.data = {
       ...(await this.AbstractCommonResources(context)),

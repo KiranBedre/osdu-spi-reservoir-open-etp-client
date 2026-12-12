@@ -16,6 +16,7 @@
 
 import fs from "fs";
 import path from "path";
+import { resolveWithin } from "../lib/common/SafePath";
 
 import { xml2typescript } from "../lib/mlTypes/XmlJsonUtil";
 
@@ -46,7 +47,7 @@ fs.readdirSync(xmlSchemaDir).forEach(file => {
   // check if the file end with .xml
   if (file.endsWith(".xml")) {
     // read the file content
-    const xml = fs.readFileSync(path.join(xmlSchemaDir, file), "utf-8");
+    const xml = fs.readFileSync(resolveWithin(xmlSchemaDir, file), "utf-8");
 
     const mlIndex =
       xml.indexOf("http://www.energistics.org/energyml/data/") + 41;
@@ -84,7 +85,7 @@ fs.readdirSync(xmlSchemaDir).forEach(file => {
 
     xml2typescript(xml, mlType)
       .then(js1 => {
-        const file2 = path.join(jsonSchemaDir, file.replace(".xml", ".json"));
+        const file2 = resolveWithin(jsonSchemaDir, file.replace(".xml", ".json"));
         fs.writeFileSync(file2, JSON.stringify(js1, null, "  "));
       })
       .catch(e => console.log(e));

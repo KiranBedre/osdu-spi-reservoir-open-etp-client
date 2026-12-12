@@ -1,11 +1,11 @@
 meta {
   name: Search Wells
   type: http
-  seq: 1
+  seq: 39
 }
 
 get {
-  url: {{host}}/wells?name=*&dataspace={{dataspaceIdRaw}}&include=logs,trajectories
+  url: {{host}}/wells?name=*&dataspace={{seededDataspaceIdRaw}}&include=logs,trajectories
   body: none
   auth: none
 }
@@ -15,10 +15,10 @@ headers {
   Authorization: Bearer {{access_token}}
 }
 
-script:pre-request {
-  if (!bru.getEnvVar("dataspaceIdRaw") && !bru.getVar("dataspaceIdRaw")) {
-    console.warn("Search Wells: dataspaceIdRaw not set. Run _Setup (Create Test Dataspace) first, or set dataspaceIdRaw in the environment.");
-  }
+docs {
+  Cross-dataspace smoke read of GET /wells against the seeded demo/Drogon
+  dataspace. Independent of the test/wells chain (W00-W38), hence placed after
+  it.
 }
 
 tests {

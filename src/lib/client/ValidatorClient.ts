@@ -17,6 +17,7 @@
  */
 
 import * as LocalValidator from "../validation/ResqmlValidator";
+import { safeFetch } from "../common/SafeFetch";
 
 // Re-export types from the local validator for backwards compatibility
 export type { ValidationError, ValidationReport, ValidationOptions } from "../validation/ResqmlValidator";
@@ -68,7 +69,7 @@ export class ValidatorClient {
   async isHealthy(): Promise<boolean> {
     if (this.useLocal) return true;
     try {
-      const res = await fetch(`${this.baseUrl}/health`, {
+      const res = await safeFetch(`${this.baseUrl}/health`, {
         signal: AbortSignal.timeout(5000),
       });
       return res.ok;
@@ -124,7 +125,7 @@ export class ValidatorClient {
     }
     formData.append("options", JSON.stringify(options ?? {}));
 
-    const res = await fetch(`${this.baseUrl}/validate/epc`, {
+    const res = await safeFetch(`${this.baseUrl}/validate/epc`, {
       method: "POST",
       body: formData,
       signal: AbortSignal.timeout(this.timeoutMs),
@@ -172,7 +173,7 @@ export class ValidatorClient {
     }
 
     // Remote mode
-    const res = await fetch(`${this.baseUrl}/validate/objects`, {
+    const res = await safeFetch(`${this.baseUrl}/validate/objects`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ objects, options: options ?? {} }),
@@ -237,7 +238,7 @@ export class ValidatorClient {
     }
 
     // Remote mode
-    const res = await fetch(`${this.baseUrl}/validate/roundtrip`, {
+    const res = await safeFetch(`${this.baseUrl}/validate/roundtrip`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ sent, received, options: options ?? {} }),

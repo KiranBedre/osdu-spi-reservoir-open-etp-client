@@ -1,0 +1,27 @@
+meta {
+  name: W40 Delete Wells Dataspace
+  type: http
+  seq: 40
+}
+
+delete {
+  url: {{host}}/dataspaces/{{wellsDataspaceId}}
+  body: none
+  auth: none
+}
+
+headers {
+  data-partition-id: {{data-partition-id}}
+  Authorization: Bearer {{access_token}}
+}
+
+docs {
+  Tears down the `test/wells` dataspace created by W00 so the folder is
+  self-contained and idempotent across CI runs.
+}
+
+tests {
+  test("status is 200/204/404", function () {
+    expect(res.getStatus()).to.be.oneOf([200, 204, 404]);
+  });
+}

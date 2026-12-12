@@ -1,0 +1,32 @@
+meta {
+  name: List Dataspaces Scoped Rejects Bad Id
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{host}}/dataspaces?dataspace={{seededDataspaceIdRaw}},a/b/c
+  body: none
+  auth: none
+}
+
+headers {
+  data-partition-id: {{data-partition-id}}
+  Authorization: Bearer {{access_token}}
+}
+
+docs {
+  Route coverage: GET /dataspaces?dataspace=... validation (issue #276). Ids
+  must match the dataspace name pattern (`name` or `group/name`); anything else
+  is rejected before a session is opened.
+}
+
+tests {
+  test("status is 400", function () {
+    expect(res.getStatus()).to.equal(400);
+  });
+
+  test("names the offending id", function () {
+    expect(JSON.stringify(res.getBody())).to.include("a/b/c");
+  });
+}

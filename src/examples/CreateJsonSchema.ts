@@ -16,6 +16,7 @@
 
 import fs from "fs";
 import path from "path";
+import { resolveWithin } from "../lib/common/SafePath";
 
 import { XmlUtils } from "..";
 
@@ -26,11 +27,11 @@ const resqmlInterfaces = resqmlTypes
   .getInterfaces("resqml20")
   .filter(t => t.getName().startsWith("obj_"));
 
-fs.mkdirSync(path.join(jsonSchemaDir, "resqml_json"));
+fs.mkdirSync(resolveWithin(jsonSchemaDir, "resqml_json"));
 resqmlInterfaces.forEach(i => {
   const s = resqmlTypes.createJSONSchemas("resqml20." + i.getName());
   fs.writeFileSync(
-    path.join(jsonSchemaDir, "resqml_json", i.getName() + ".json"),
+    resolveWithin(jsonSchemaDir, "resqml_json", i.getName() + ".json"),
     s
   );
 });
@@ -40,11 +41,11 @@ const resqml22Interfaces = resqmlTypes
   .getInterfaces("resqml22")
   .filter(t => !t.getName().startsWith("_") && !t.getName().startsWith("Abstract"));
 
-fs.mkdirSync(path.join(jsonSchemaDir, "resqml22_json"));
+fs.mkdirSync(resolveWithin(jsonSchemaDir, "resqml22_json"));
 resqml22Interfaces.forEach(i => {
   const s = resqmlTypes.createJSONSchemas("resqml22." + i.getName());
   fs.writeFileSync(
-    path.join(jsonSchemaDir, "resqml22_json", i.getName() + ".json"),
+    resolveWithin(jsonSchemaDir, "resqml22_json", i.getName() + ".json"),
     s
   );
 });
@@ -59,11 +60,11 @@ if (baseObject) {
         !t.getName().startsWith("_") &&
         witsmlTypes.isDerivingFrom(t, baseObject[0])
     );
-  fs.mkdirSync(path.join(jsonSchemaDir, "witsml_json"));
+  fs.mkdirSync(resolveWithin(jsonSchemaDir, "witsml_json"));
   witsmlInterfaces.forEach(i => {
     const s = witsmlTypes.createJSONSchemas("witsml20." + i.getName());
     fs.writeFileSync(
-      path.join(jsonSchemaDir, "witsml_json", i.getName() + ".json"),
+      resolveWithin(jsonSchemaDir, "witsml_json", i.getName() + ".json"),
       s
     );
   });

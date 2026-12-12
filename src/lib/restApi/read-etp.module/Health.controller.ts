@@ -14,7 +14,14 @@
 // limitations under the License.
 // ============================================================================
 
-import { Controller, Get, InternalServerErrorException } from "@nestjs/common";
+import {
+  Controller,
+  Get,
+  InternalServerErrorException,
+  Req,
+  Res
+} from "@nestjs/common";
+import type express from "express";
 
 import {
   ApiDefaultResponse,
@@ -29,9 +36,11 @@ import {
 } from "@nestjs/swagger";
 
 import {
+  applyDeprecatedRouteHeaders,
   errorMessageSchema,
   getSchemasForType,
   patternString,
+  splitRequestUrl,
   swaggerServers
 } from "../ControllerUtils";
 
@@ -42,13 +51,15 @@ import {
   etpServerProtocol
 } from "../../common/config";
 
+import { getRegisteredTypes, getTargetKind } from "../../jsonTypes/registerConverter";
+
 import http from "http";
 import https from "https";
 
 import fs from "fs";
 import * as child_process from "child_process";
 
-interface ClientInfo {
+export interface ClientInfo {
   groupId: string;
   artifactId: string;
   version: string;
@@ -56,6 +67,152 @@ interface ClientInfo {
   commitTime: string;
   buildTime?: string;
 }
+
+/**
+ * Collect service build identity (package + git) for `GET /info` (and its
+ * deprecated alias `/health/info`). Build identity is injected at container-build time
+ * via env vars using the SAME names as open-etp-server (GIT_COMMIT_HASH /
+ * GIT_COMMIT_TIMESTAMP / BUILD_TIME) so client and server report their build
+ * the same way. GitLab-native vars (CI_COMMIT_SHA / CI_COMMIT_TIMESTAMP) are
+ * accepted as a fallback, and a runtime `git` lookup covers local dev checkouts.
+ */
+export function collectClientInfo(): ClientInfo {
+  const groupId = "org.opengroup.osdu";
+
+  // get info from package.json
+  const packageJson = JSON.parse(fs.readFileSync("./package.json", "utf8"));
+  const version = packageJson.version;
+  const artifactId = packageJson.name;
+
+  let commitId =
+    process.env.GIT_COMMIT_HASH || process.env.CI_COMMIT_SHA || "unknown";
+  let commitTime =
+    process.env.GIT_COMMIT_TIMESTAMP ||
+    process.env.CI_COMMIT_TIMESTAMP ||
+    "unknown";
+  const buildTime = process.env.BUILD_TIME || "unknown";
+
+  if (commitId === "unknown" || commitTime === "unknown") {
+    // get commit info from Git (local dev fallback)
+    try {
+      if (commitId === "unknown") {
+        commitId = child_process
+          .execSync("git rev-parse HEAD")
+          .toString()
+          .trim();
+      }
+      if (commitTime === "unknown") {
+        commitTime = child_process
+          .execSync("git log -1 --format=%ci")
+          .toString()
+          .trim();
+      }
+    } catch (e) {
+      //Nothing
+    }
+  }
+
+  return {
+    groupId,
+    artifactId,
+    version,
+    commitId,
+    commitTime,
+    buildTime
+  };
+}
+
+/**
+ * The one handler body behind `GET /info` and its deprecated alias
+ * `GET /health/info`: both routes return exactly this.
+ */
+export const serviceInfo = (): Promise<ClientInfo> =>
+  new Promise<ClientInfo>(resolve => {
+    try {
+      resolve(collectClientInfo());
+    } catch (e) {
+      throw new InternalServerErrorException({
+        description: "Unknown Server Error"
+      });
+    }
+  });
+
+/**
+ * Date `GET /health/info` was deprecated in favour of the service-root
+ * `GET /info` (4475aeae), the path OSDU platform checks expect on every DDMS.
+ */
+
+/** Registered EnergyML → OSDU type converters (`GET /info?include=converters`). */
+export const registeredConverters = (): { count: number; types: { sourceType: string; targetKind: string }[] } => {
+  const types: string[] = getRegisteredTypes();
+  return {
+    count: types.length,
+    types: types.map(t => ({
+      sourceType: t,
+      targetKind: getTargetKind(t) ?? "unknown"
+    }))
+  };
+};
+
+/**
+ * The ETP backend's `.well-known/etp-server-capabilities` document
+ * (`GET /info?include=capabilities`): supported protocols / endpoint
+ * capabilities, so a caller can discover what the connected server can do
+ * without opening a session. Older servers negotiate fewer protocols; routes
+ * needing an unsupported one return 501.
+ */
+export const etpServerCapabilities = (): Promise<unknown> => {
+  return new Promise((resolve, reject) => {
+    try {
+      const prot = etpServerProtocol === "wss" ? https : http;
+      const url = `${etpServerProtocol === "wss" ? "https" : "http"
+        }://${etpServerHost}:${etpServerPort}${etpServerPath}/.well-known/etp-server-capabilities?GetVersion=etp12.energistics.org`;
+      const req = prot
+        .get(url, response => {
+          const chunks: Buffer[] = [];
+          response.on("data", (c: Buffer) => chunks.push(c));
+          response.on("end", () => {
+            if (
+              response.statusCode !== 200 &&
+              response.statusCode !== 301
+            ) {
+              reject(
+                new InternalServerErrorException({
+                  description: "Server not available"
+                })
+              );
+              return;
+            }
+            try {
+              resolve(JSON.parse(Buffer.concat(chunks).toString("utf8")));
+            } catch (e) {
+              reject(
+                new InternalServerErrorException({
+                  description: "Invalid capabilities response from ETP backend"
+                })
+              );
+            }
+          });
+        })
+        .on("error", () => {
+          // Must reject, not throw: this callback runs on a later event-loop
+          // tick outside the Promise executor's try/catch.
+          reject(
+            new InternalServerErrorException({
+              description: "Server not available"
+            })
+          );
+        });
+      req.end();
+    } catch (e) {
+      throw new InternalServerErrorException({
+        description: "Unknown Server Error"
+      });
+    }
+  });
+};
+
+const HEALTH_INFO_DEPRECATED_AT = new Date("2026-10-22T00:00:00Z");
 
 export class ClientInfoDto {
   @ApiProperty({
@@ -195,7 +352,8 @@ export default class HealthAPI {
   }
 
   /**
-   * Return service information
+   * Deprecated alias of `GET /info`: same payload, plus `Deprecation` and
+   * `Link rel="successor-version"` headers pointing at the successor.
    *
    * @memberof HealthAPI
    */
@@ -207,111 +365,22 @@ export default class HealthAPI {
   @ApiNotFoundResponse(errorMessageSchema("Not found", 404))
   @ApiInternalServerErrorResponse(errorMessageSchema("Unknown Error"))
   @ApiOperation({
-    summary: "Get server version and build metadata.",
-    description: `Returns package name, version, git commit hash, commit time, and build time from package.json and git. Use for deployment verification, client compatibility checks, and diagnostics.`,
+    deprecated: true,
+    summary: "Deprecated → use GET /info (server version and build metadata)",
+    description: `**Deprecated since M28.** Use [\`GET /info\`](#/Health/InfoAPI_Info) at the service root instead; it returns the same payload and is the path OSDU platform checks expect on every DDMS. Kept for M26 (0.29) clients and removed in the release after M28. Responses carry a \`Deprecation\` header and a \`Link: <…/info>; rel="successor-version"\` header pointing at the successor.`,
     security: [],
     servers: swaggerServers
   })
-  public Info(): Promise<ClientInfo> {
-    return new Promise<ClientInfo>(resolve => {
-      try {
-        const groupId = "org.opengroup.osdu";
-
-        // get info from package.json
-        const packageJson = JSON.parse(
-          fs.readFileSync("./package.json", "utf8")
-        );
-        const version = packageJson.version;
-        const artifactId = packageJson.name;
-
-        // Build identity is injected at container-build time via env vars, using
-        // the SAME names as open-etp-server (GIT_COMMIT_HASH / GIT_COMMIT_TIMESTAMP
-        // / BUILD_TIME) so client and server report their build the same way.
-        // GitLab-native vars (CI_COMMIT_SHA / CI_COMMIT_TIMESTAMP) are accepted as
-        // a fallback, and a runtime `git` lookup covers local dev checkouts.
-        let commitId =
-          process.env.GIT_COMMIT_HASH || process.env.CI_COMMIT_SHA || "unknown";
-        let commitTime =
-          process.env.GIT_COMMIT_TIMESTAMP ||
-          process.env.CI_COMMIT_TIMESTAMP ||
-          "unknown";
-        const buildTime = process.env.BUILD_TIME || "unknown";
-
-        if (commitId === "unknown" || commitTime === "unknown") {
-          // get commit info from Git (local dev fallback)
-          try {
-            if (commitId === "unknown") {
-              commitId = child_process
-                .execSync("git rev-parse HEAD")
-                .toString()
-                .trim();
-            }
-            if (commitTime === "unknown") {
-              commitTime = child_process
-                .execSync("git log -1 --format=%ci")
-                .toString()
-                .trim();
-            }
-          } catch (e) {
-            //Nothing
-          }
-        }
-
-        resolve({
-          groupId,
-          artifactId,
-          version,
-          commitId,
-          commitTime,
-          buildTime
-        });
-      } catch (e) {
-        throw new InternalServerErrorException({
-          description: "Unknown Server Error"
-        });
-      }
-    });
-  }
-
-  /**
-   * R4: List all registered converters for diagnostics.
-   * Returns the source types and their target OSDU kinds.
-   */
-  @Get("converters")
-  @ApiOkResponse({
-    description: "List of registered type converters",
-    schema: {
-      type: "object",
-      properties: {
-        count: { type: "number" },
-        types: {
-          type: "array",
-          items: {
-            type: "object",
-            properties: {
-              sourceType: { type: "string" },
-              targetKind: { type: "string" }
-            }
-          }
-        }
-      }
-    }
-  })
-  @ApiOperation({
-    summary: "List registered converters.",
-    description: "Returns all registered RESQML/WITSML → OSDU type converters for diagnostics and validation.",
-    security: [],
-    servers: swaggerServers
-  })
-  public Converters(): { count: number; types: { sourceType: string; targetKind: string }[] } {
-    const { getRegisteredTypes, getTargetKind } = require("../../jsonTypes/registerConverter");
-    const types: string[] = getRegisteredTypes();
-    return {
-      count: types.length,
-      types: types.map(t => ({
-        sourceType: t,
-        targetKind: getTargetKind(t) ?? "unknown"
-      }))
-    };
+  public Info(
+    @Req() request?: express.Request,
+    @Res({ passthrough: true }) response?: express.Response
+  ): Promise<ClientInfo> {
+    const [path] = splitRequestUrl(request);
+    applyDeprecatedRouteHeaders(
+      response,
+      HEALTH_INFO_DEPRECATED_AT,
+      path.replace(/\/health\/info$/, "/info")
+    );
+    return serviceInfo();
   }
 }

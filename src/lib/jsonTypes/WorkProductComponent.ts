@@ -31,7 +31,6 @@ import { AbstractInterpretation } from "./Generated/abstract/AbstractInterpretat
 import { AbstractWPCGroupType } from "./Generated/abstract/AbstractWPCGroupType.1.2.0";
 import { AbstractWorkProductComponent } from "./Generated/abstract/AbstractWorkProductComponent.1.1.0";
 import { CoordinateReferenceSystem } from "./Generated/reference-data/CoordinateReferenceSystem.1.1.0";
-import { context } from "../cxml/cxml";
 
 /**
  * Property-name segments that must never be used as a destination key when
@@ -85,6 +84,86 @@ const DBL_HDF_ARRAY = "resqml20.DoubleHdf5Array";
 const DBL_LAT_ARRAY = "resqml20.DoubleLatticeArray";
 const INT_CST_ARRAY = "resqml20.IntegerConstantArray";
 const INT_HDF_ARRAY = "resqml20.IntegerHdf5Array";
+
+export interface RealizationIndexResult {
+  indices: number[] | undefined;
+  unresolved: boolean;
+}
+
+/**
+ * U6 - realisation-index join key.
+ *
+ * Collect the realisation-index set for a property as a single `number[]`,
+ * unioning the RESQML scalar `RealizationIndex` (2.0.1 / 2.2 / 3.0.0) with any
+ * INLINE `RealizationIndices` array (IntegerConstant / IntegerRange /
+ * IntegerLattice - the legacy 2.0.1 / 2.2 multi-realisation form, in either the
+ * resqml20 or eml/resqml22 namespace). A raw numeric `RealizationIndices` is
+ * also accepted (loose form). HDF5-backed or multi-dimensional index arrays are
+ * not expanded (they never carry realisation membership) and set `unresolved`
+ * so the caller can warn. Returns `indices: undefined` when no index is present.
+ */
+export function collectRealizationIndices(xml: {
+  RealizationIndex?: unknown;
+  RealizationIndices?: unknown;
+}): RealizationIndexResult {
+  const set = new Set<number>();
+  let unresolved = false;
+
+  const addFinite = (v: unknown): void => {
+    const n = Number(v);
+    if (Number.isFinite(n)) { set.add(n); }
+  };
+
+  addFinite(xml.RealizationIndex);
+
+  const arr = xml.RealizationIndices;
+  if (
+    typeof arr === "number" ||
+    typeof arr === "bigint" ||
+    typeof arr === "string"
+  ) {
+    addFinite(arr);
+  } else if (arr && typeof arr === "object") {
+    const a = arr as { $type?: string } & Record<string, unknown>;
+    const t = String(a.$type ?? "");
+    if (t.endsWith("IntegerConstantArray")) {
+      addFinite(a.Value);
+    } else if (t.endsWith("IntegerRangeArray")) {
+      const start = Number(a.Value);
+      const count = Number(a.Count);
+      if (Number.isFinite(start) && Number.isFinite(count) && count > 0) {
+        for (let i = 0; i < count; i++) { set.add(start + i); }
+      } else {
+        unresolved = true;
+      }
+    } else if (t.endsWith("IntegerLatticeArray")) {
+      const start = Number(a.StartValue);
+      const offsets = Array.isArray(a.Offset)
+        ? (a.Offset as Array<{ Value?: unknown; Count?: unknown }>)
+        : [];
+      if (!Number.isFinite(start)) {
+        unresolved = true;
+      } else if (offsets.length === 1) {
+        const step = Number(offsets[0]?.Value);
+        const count = Number(offsets[0]?.Count);
+        if (Number.isFinite(step) && Number.isFinite(count) && count > 0) {
+          for (let i = 0; i < count; i++) { set.add(start + i * step); }
+        } else {
+          set.add(start);
+        }
+      } else {
+        set.add(start);
+        unresolved = true;
+      }
+    } else if (t) {
+      // HDF5 or other non-inline form - not expanded here.
+      unresolved = true;
+    }
+  }
+
+  const indices = set.size ? Array.from(set).sort((a, b) => a - b) : undefined;
+  return { indices, unresolved };
+}
 
 const DBL_CST_ARRAY22 = "eml23.FloatingPointConstantArray";
 const DBL_HDF_ARRAY22 = "eml23.FloatingPointExternalArray";
@@ -508,6 +587,48 @@ export const visitDoubleValues = async (
       counts: [xmlArray.CountPerValue]
     });
   }
+};
+
+/**
+ * Resolve the store-side array reference (object uri + path in resource) for
+ * the server-backed variants of an AbstractFloatingPointArray, mirroring the
+ * HDF5 / external branches of {@link visitDoubleValues}. Returns undefined for
+ * inline arrays (constant / lattice / xml) that carry no store array — the
+ * caller should then fall back to a client-side reduction.
+ *
+ * @param {string} dataspaceUri
+ * @param {SimpleJson<resqml20.AbstractDoubleArray|eml23.AbstractFloatingPointArray>} array
+ * @returns {({ uri: string; pathInResource: string } | undefined)}
+ */
+export const resolveDoubleArrayRef = (
+  dataspaceUri: string,
+  array: SimpleJson<
+    resqml20.AbstractDoubleArray | eml23.AbstractFloatingPointArray
+  >
+): { uri: string; pathInResource: string } | undefined => {
+  if (array.$type === DBL_HDF_ARRAY) {
+    const hdfArray = array as resqml20.DoubleHdf5Array;
+    const etpType = new EtpContentType(hdfArray.Values.HdfProxy.ContentType)
+      .dataType;
+    const uri = `${dataspaceUri}/eml20.${etpType}(${hdfArray.Values.HdfProxy.UUID})`;
+    return { uri, pathInResource: hdfArray.Values.PathInHdfFile };
+  } else if (array.$type === DBL_HDF_ARRAY22) {
+    const hdfArray = array as eml23.FloatingPointExternalArray;
+    const etpDataspaceUri = new EtpUri(dataspaceUri).dataSpace;
+    const etpUri = new EtpUri(hdfArray.Values.ExternalDataArrayPart[0].URI);
+    const uri = EtpUri.createTypedObjectUri(
+      etpDataspaceUri,
+      etpUri.dataObjectType,
+      etpUri.uuid,
+      etpUri.version
+    ).uri;
+    return {
+      uri,
+      pathInResource:
+        hdfArray.Values.ExternalDataArrayPart[0].PathInExternalFile
+    };
+  }
+  return undefined;
 };
 
 /**
@@ -1004,8 +1125,7 @@ export const getMinMaxPointsEstimate = async (
 
     const total = dims.reduce((a, b) => a * b, 1);
     const coordsPerNode = dims[dims.length - 1] === 3 ? 3 : 1;
-    const nodeCount =
-      coordsPerNode === 3 ? Math.round(total / 3) : total;
+    const nodeCount = coordsPerNode === 3 ? Math.round(total / 3) : total;
     const slow = dims[0];
     const pointsPerRow = Math.max(1, Math.round(nodeCount / slow));
 
@@ -1086,8 +1206,12 @@ export class ResqmlResource<RES_TYPE extends IResqmlDataObject> {
       .split(".")
       .slice(1)
       .join(".")}`;
-    const id = OSDUContext.osduId(xml.Uuid, xml);
-    this.id = `${this.__context.partition}:${resourceType}--${kind}:${id}`;
+    this.id = OSDUContext.osduRecordId(
+      this.__context.partition,
+      `${resourceType}--${kind}`,
+      xml.Uuid,
+      xml
+    );
     this.version = 1;
 
     // Init OSDUIntegration from CustomData if available
@@ -1180,10 +1304,13 @@ export class ResqmlResource<RES_TYPE extends IResqmlDataObject> {
     const xml = dor
       ? await this.getObjectFromDor(client, uri, dor, context)
       : undefined;
-    const dorUri = dor ? ResqmlWorkProductComponent.dorToUri(uri, dor) : undefined;
-    const srn = xml === undefined || dorUri === undefined
-      ? undefined
-      : context.uriToSrn(dorUri, xml);
+    const dorUri = dor
+      ? ResqmlWorkProductComponent.dorToUri(uri, dor)
+      : undefined;
+    const srn =
+      xml === undefined || dorUri === undefined
+        ? undefined
+        : context.uriToSrn(dorUri, xml);
     return srn === undefined ? undefined : srn + ":";
   }
 
@@ -1210,7 +1337,9 @@ export class ResqmlResource<RES_TYPE extends IResqmlDataObject> {
       return `${ds}/${refType}(${dor23.Uuid})`;
     }
     throw new Error(
-      `Invalid DataObjectReference: missing ContentType (EML 2.0) or QualifiedType (EML 2.3). URI: ${uri}, DOR: ${JSON.stringify(dor)}`
+      `Invalid DataObjectReference: missing ContentType (EML 2.0) or QualifiedType (EML 2.3). URI: ${uri}, DOR: ${JSON.stringify(
+        dor
+      )}`
     );
   }
 
@@ -1229,6 +1358,62 @@ export class ResqmlResource<RES_TYPE extends IResqmlDataObject> {
     return dec
       .map(s => (s.length > 1 ? s.charAt(0).toUpperCase() + s.slice(1) : ""))
       .join("");
+  }
+
+  /**
+   * OSDU RepresentationType value for each RESQML representation (local name, without "obj_").
+   */
+  private static readonly REPRESENTATION_TYPES: Record<string, string> = {
+    Grid2dRepresentation: "Regular2DGrid",
+    TriangulatedSetRepresentation: "TriangulatedSurface",
+    PolylineRepresentation: "Polyline",
+    PolylineSetRepresentation: "PolylineSet",
+    PointSetRepresentation: "PointSet",
+    PlaneSetRepresentation: "PlaneSet",
+    SealedVolumeFrameworkRepresentation: "SealedVolumeFramework",
+    SealedSurfaceFrameworkRepresentation: "SealedSurfaceFramework",
+    NonSealedSurfaceFrameworkRepresentation: "NonSealedSurfaceFramework"
+  };
+
+  /**
+   * OSDU RepresentationRole value from the RESQML SurfaceRole or LineRole of a representation
+   * (e.g. "fault center line" -> "FaultCenterLine"), or the fallback when it has neither.
+   *
+   * @param {object} xml the RESQML representation
+   * @param {(string | undefined)} fallback value to use when the representation carries no role
+   * @returns {(string | undefined)}
+   * @memberof WorkProductComponent
+   */
+  public resqmlRoleToOsduRepRole(
+    xml: object,
+    fallback?: string
+  ): string | undefined {
+    const role: string | undefined =
+      (xml as any).SurfaceRole ?? (xml as any).LineRole;
+    return role !== undefined ? this.capitalize(role) : fallback;
+  }
+
+  /**
+   * Transform an XML qualified type of a RESQML representation to the corresponding OSDU RepresentationType reference data.
+   *
+   * @param {(string | undefined)} xmlType
+   * @returns {(string | undefined)}
+   * @memberof WorkProductComponent
+   */
+  public static resqmlRepTypeToOsduRepType(xmlType: string | undefined, context: OSDUContext | undefined): string | undefined {
+    if (xmlType === undefined || context === undefined) {
+      return undefined;
+    }
+    // Exact match on the local name: a substring test would let
+    // "SealedSurfaceFrameworkRepresentation" match "NonSealedSurfaceFrameworkRepresentation".
+    const localName = xmlType.split(".").pop()?.replace(/^obj_/, "");
+    const representationType = localName
+      ? ResqmlResource.REPRESENTATION_TYPES[localName]
+      : undefined;
+    if (representationType === undefined) {
+      return undefined;
+    }
+    return context.addReferenceData("RepresentationType", representationType);
   }
 
   /**
@@ -1361,7 +1546,10 @@ export class ResqmlResource<RES_TYPE extends IResqmlDataObject> {
         data["ExtensionProperties"] = {};
       }
       const resqmlMeta: Record<string, unknown> =
-        (data.ExtensionProperties["ResqmlMetadata"] as Record<string, unknown>) ?? {};
+        (data.ExtensionProperties["ResqmlMetadata"] as Record<
+          string,
+          unknown
+        >) ?? {};
       for (const entry of nonOsduEntries) {
         // Never allow a caller-controlled name to pollute a prototype (CWE-1321).
         if (UNSAFE_PROPERTY_KEYS.has(entry.Name)) {
@@ -1383,7 +1571,11 @@ export class ResqmlResource<RES_TYPE extends IResqmlDataObject> {
     }
 
     // Preserve authoring software (Citation.Format) for round-trip fidelity
-    if (this.authoringSoftware && "data" in this && typeof this.data === "object") {
+    if (
+      this.authoringSoftware &&
+      "data" in this &&
+      typeof this.data === "object"
+    ) {
       const data = this.data as Record<string, any>;
       if (data["ExtensionProperties"] === undefined) {
         data["ExtensionProperties"] = {};
@@ -1612,14 +1804,18 @@ export class ResqmlWorkProductComponent<
           crs20.ProjectedCrs as SimpleJson<eml20.ProjectedCrsEpsgCode>
         ).EpsgCode;
       } else if (crs20.ProjectedCrs.$type === "eml20.ProjectedUnknownCrs") {
-        const unknownVal = (crs20.ProjectedCrs as any).Unknown as string | undefined;
+        const unknownVal = (crs20.ProjectedCrs as any).Unknown as
+          | string
+          | undefined;
         if (unknownVal && /^PROJC(RS|S)\[/.test(unknownVal)) {
           persistableReferenceCrs = unknownVal;
-          CoordinateReferenceSystemID = `ProjectedCRS:WKT:${(crs20 as any).Citation?.Title ?? "Unknown"}`;
+          CoordinateReferenceSystemID = `ProjectedCRS:WKT:${(crs20 as any).Citation?.Title ?? "Unknown"
+            }`;
         } else if (unknownVal) {
           // ETP server may store a truncated placeholder (e.g. "WKT") instead of
           // the full WKT string. Use the CRS title as a fallback identifier.
-          CoordinateReferenceSystemID = `ProjectedCRS:Unknown:${(crs20 as any).Citation?.Title ?? unknownVal}`;
+          CoordinateReferenceSystemID = `ProjectedCRS:Unknown:${(crs20 as any).Citation?.Title ?? unknownVal
+            }`;
         }
       }
       XOffset = crs20.XOffset;
@@ -1632,7 +1828,7 @@ export class ResqmlWorkProductComponent<
       const ar = (crs20 as any).ArealRotation;
       if (ar != null) {
         const val = typeof ar === "number" ? ar : ar._;
-        const uom = typeof ar === "number" ? "rad" : (ar.Uom ?? "rad");
+        const uom = typeof ar === "number" ? "rad" : ar.Uom ?? "rad";
         rotationRad = uom === "dega" ? (val * Math.PI) / 180 : val;
       }
       // Vertical CRS extraction
@@ -1643,12 +1839,21 @@ export class ResqmlWorkProductComponent<
         const vertUnknownVal = vertCrs.Unknown as string | undefined;
         if (vertUnknownVal && /^VERT(CRS|_CS)\[/.test(vertUnknownVal)) {
           persistableRefVerticalCrs = vertUnknownVal;
-          verticalCrsId = `VerticalCRS:WKT:${(crs20 as any).Citation?.Title ?? "Unknown"}`;
+          verticalCrsId = `VerticalCRS:WKT:${(crs20 as any).Citation?.Title ?? "Unknown"
+            }`;
         } else if (vertUnknownVal) {
-          verticalCrsId = `VerticalCRS:Unknown:${(crs20 as any).Citation?.Title ?? vertUnknownVal}`;
+          verticalCrsId = `VerticalCRS:Unknown:${(crs20 as any).Citation?.Title ?? vertUnknownVal
+            }`;
         }
       }
     }
+
+    // Local-to-projected CRS transform (inverse rotation + translation)
+    const toProjected = (p: [number, number]): [number, number] => [
+      Math.cos(rotationRad) * p[0] + Math.sin(rotationRad) * p[1] + XOffset,
+      -Math.sin(rotationRad) * p[0] + Math.cos(rotationRad) * p[1] + YOffset
+    ];
+    const projectedCoords = pointCoordinates.map(toProjected);
     if (epsgCode !== -1) {
       try {
         epsgCrs = await context.findProjectedEPSGCrs(epsgCode);
@@ -1662,7 +1867,7 @@ export class ResqmlWorkProductComponent<
           this.persistableReferenceSystem(epsgCrs, epsgCode) ?? "";
         if (aMinX !== Number.POSITIVE_INFINITY) {
           Wgs84Coordinates = await context.convertPointsWGS84(
-            pointCoordinates,
+            projectedCoords,
             epsgCode
           );
         }
@@ -1678,13 +1883,6 @@ export class ResqmlWorkProductComponent<
     };
 
     if (aMinX !== Number.POSITIVE_INFINITY) {
-      // Local-to-projected CRS transform (inverse rotation + translation)
-      const toProjected = (p: [number, number]): [number, number] => [
-        Math.cos(rotationRad) * p[0] + Math.sin(rotationRad) * p[1] + XOffset,
-        -Math.sin(rotationRad) * p[0] + Math.cos(rotationRad) * p[1] + YOffset
-      ];
-      const projectedCoords = pointCoordinates.map(toProjected);
-
       const Wgs84Min = [Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY];
       const Wgs84Max = [Number.NEGATIVE_INFINITY, Number.NEGATIVE_INFINITY];
       if (Wgs84Coordinates !== undefined) {
@@ -1704,24 +1902,34 @@ export class ResqmlWorkProductComponent<
               type: FluffyType.AnyCRSFeature,
               geometry: {
                 type: AnyCRSGeoJSONPointType.AnyCRSPoint,
-                coordinates: toProjected(pointCoordinates[0])
+                coordinates: projectedCoords[0]
               },
               properties: {}
             }
           ],
           persistableReferenceCrs,
           type: AsIngestedCoordinatesType.AnyCRSFeatureCollection,
-          ...(verticalEpsgCode !== -1 ? {
-            VerticalCoordinateReferenceSystemID:
-              context.addReferenceData(
-                "CoordinateReferenceSystem",
-                `Vertical:EPSG::${verticalEpsgCode}`
-              ) ?? `VerticalCRS:EPSG:${verticalEpsgCode}`,
-            persistableReferenceVerticalCrs: JSON.stringify({ authCode: { auth: "EPSG", code: verticalEpsgCode } })
-          } : verticalCrsId ? {
-            VerticalCoordinateReferenceSystemID: verticalCrsId,
-            ...(persistableRefVerticalCrs ? { persistableReferenceVerticalCrs: persistableRefVerticalCrs } : {})
-          } : {})
+          ...(verticalEpsgCode !== -1
+            ? {
+              VerticalCoordinateReferenceSystemID:
+                context.addReferenceData(
+                  "CoordinateReferenceSystem",
+                  `Vertical:EPSG::${verticalEpsgCode}`
+                ) ?? `VerticalCRS:EPSG:${verticalEpsgCode}`,
+              persistableReferenceVerticalCrs: JSON.stringify({
+                authCode: { auth: "EPSG", code: verticalEpsgCode }
+              })
+            }
+            : verticalCrsId
+              ? {
+                VerticalCoordinateReferenceSystemID: verticalCrsId,
+                ...(persistableRefVerticalCrs
+                  ? {
+                    persistableReferenceVerticalCrs: persistableRefVerticalCrs
+                  }
+                  : {})
+              }
+              : {})
         },
         Wgs84Coordinates:
           Wgs84Coordinates === undefined
@@ -1780,25 +1988,30 @@ export class ResqmlWorkProductComponent<
               bbox: [Wgs84Min[0], Wgs84Min[1], Wgs84Max[0], Wgs84Max[1]]
             }
       };
-      if (SpatialPoint !== undefined && context.spatialPoint === undefined) {
-        context.spatialPoint = SpatialPoint;
-      }
     }
 
     const localFrame: Record<string, string | number | boolean> | undefined =
-      crsVersion ? {
-        "rddms/localFrame/xOffset": XOffset,
-        "rddms/localFrame/yOffset": YOffset,
-        "rddms/localFrame/zOffset": ZOffset,
-        "rddms/localFrame/arealRotationDeg": rotationRad * 180 / Math.PI,
-        "rddms/localFrame/projectedAxisOrder": projectedAxisOrder,
-        "rddms/localFrame/projectedUom": projectedUom,
-        "rddms/localFrame/verticalUom": verticalUom,
-        "rddms/localFrame/zIncreasingDownward": zIncreasingDownward,
-        "rddms/localFrame/crsVersion": crsVersion,
-      } : undefined;
+      crsVersion
+        ? {
+          "rddms/localFrame/xOffset": XOffset,
+          "rddms/localFrame/yOffset": YOffset,
+          "rddms/localFrame/zOffset": ZOffset,
+          "rddms/localFrame/arealRotationDeg": (rotationRad * 180) / Math.PI,
+          "rddms/localFrame/projectedAxisOrder": projectedAxisOrder,
+          "rddms/localFrame/projectedUom": projectedUom,
+          "rddms/localFrame/verticalUom": verticalUom,
+          "rddms/localFrame/zIncreasingDownward": zIncreasingDownward,
+          "rddms/localFrame/crsVersion": crsVersion
+        }
+        : undefined;
 
-    return { SpatialPoint, SpatialArea, FrameOfReferenceCRS, Wgs84Coordinates, localFrame };
+    return {
+      SpatialPoint,
+      SpatialArea,
+      FrameOfReferenceCRS,
+      Wgs84Coordinates,
+      localFrame
+    };
   }
 
   /**
@@ -1820,8 +2033,7 @@ export class ResqmlWorkProductComponent<
     client: ResqmlClient,
     dataspaceUri: string,
     geometries: SimpleJson<resqml20.PointGeometry | resqml22.PointGeometry>[],
-    context: OSDUContext,
-    OSDUIntegration?: SimpleJson<eml23.OSDUIntegration>
+    context: OSDUContext
   ): Promise<{
     SpatialPoint: AbstractSpatialLocation | undefined;
     SpatialArea: AbstractSpatialLocation | undefined;
@@ -1845,8 +2057,7 @@ export class ResqmlWorkProductComponent<
     const isTimeCrs =
       crsObj?.$type === "resqml20.obj_LocalTime3dCrs" ||
       crsObj?.$type === "resqml22.LocalTime3dCrs";
-    const isEml23Crs =
-      crsObj?.$type === "eml23.LocalEngineeringCompoundCrs";
+    const isEml23Crs = crsObj?.$type === "eml23.LocalEngineeringCompoundCrs";
 
     if (!isDepthCrs && !isTimeCrs && !isEml23Crs) {
       // TODO: Other CRS
@@ -1873,36 +2084,6 @@ export class ResqmlWorkProductComponent<
           .IsTime
           ? "Time"
           : "Depth";
-
-    if (
-      OSDUIntegration &&
-      OSDUIntegration.WGS84Latitude &&
-      OSDUIntegration.WGS84Longitude
-    ) {
-      if (
-        OSDUIntegration.WGS84Latitude !== undefined &&
-        OSDUIntegration.WGS84Longitude !== undefined
-      ) {
-        const spatialLocation: AbstractSpatialLocation = {
-          Wgs84Coordinates: {
-            type: Wgs84CoordinatesType.FeatureCollection,
-            features: [
-              {
-                type: StickyType.Feature,
-                properties: {},
-                geometry: {
-                  type: GeoJSONPointType.Point,
-                  coordinates: [
-                    OSDUIntegration.WGS84Latitude._,
-                    OSDUIntegration.WGS84Longitude._
-                  ]
-                }
-              }
-            ]
-          }
-        };
-      }
-    }
 
     let aMinX: number = Number.POSITIVE_INFINITY;
     let aMaxX: number = Number.NEGATIVE_INFINITY;
@@ -2214,9 +2395,6 @@ export class ResqmlWorkProductComponent<
     ReservoirDMSUrl: string,
     context: OSDUContext
   ): Promise<AbstractWPCGroupType> {
-    const aclLegal = context.dataspaceACLs.get(
-      new EtpUri(ReservoirDMSUrl).dataSpace
-    );
     return {
       Artefacts: undefined,
       DDMSDatasets: [
@@ -2241,7 +2419,9 @@ export class ResqmlWorkProductComponent<
     context: OSDUContext,
     uri: string
   ): DataspaceLegalACL {
-    const aclLegal = context.dataspaceACLs.get(new EtpUri(uri).dataSpace);
+    const aclLegal = context.dataspaceACLs.get(
+      EtpUri.createDataSpaceUri(new EtpUri(uri).dataSpace).uri
+    );
     return (
       aclLegal ?? {
         acl: { owners: [], viewers: [] },
@@ -2301,7 +2481,9 @@ export class ResqmlWorkProductComponent<
       ReservoirDMSUrl,
       xml.InterpretedFeature,
       context
-    )) as SimpleJson<resqml20.AbstractFeature | resqml22.AbstractFeature> | undefined;
+    )) as
+      | SimpleJson<resqml20.AbstractFeature | resqml22.AbstractFeature>
+      | undefined;
 
     const strAge = await this.age(client, ReservoirDMSUrl, xml);
     let OlderPossibleAge = strAge;

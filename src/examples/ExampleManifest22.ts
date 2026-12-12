@@ -32,6 +32,7 @@
  */
 
 import fs from "fs";
+import { resolveWithin } from "../lib/common/SafePath";
 
 import { ResqmlClient, XmlUtils } from "..";
 import { createManifest } from "../lib/jsonTypes/Manifest";
@@ -89,7 +90,7 @@ async function main() {
   [...kinds].sort().forEach(k => log(`    ${k}`));
 
   // Write to file
-  const outFile = `manifest_${dataspace.replace("/", "_")}.json`;
+  const outFile = resolveWithin(".", `manifest_${dataspace.replace("/", "_")}.json`);
   fs.writeFileSync(outFile, JSON.stringify(manifest, null, 2));
   log(`\nManifest written to ${outFile}`);
 }

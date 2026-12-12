@@ -4,6 +4,7 @@ import type { SimpleJson } from "../mlTypes/XmlJsonUtil";
 
 import { OSDUContext } from "./OsduContext";
 import { ResqmlWorkProductComponent } from "./WorkProductComponent";
+import { wellboreMasterSrnFromDor } from "./MasterDataWellbore";
 
 import {
   Data,
@@ -35,14 +36,12 @@ export class WellboreTrajectoryRepresentation22OSDU
       return this;
     }
 
-    const wellboreId = xml.RepresentedObject
-      ? await WellboreTrajectoryRepresentation22OSDU.dorToSrn(
-          ReservoirDMSUrl,
-          xml.RepresentedObject,
-          client,
-          context
-        )
-      : undefined;
+    const wellboreId = await wellboreMasterSrnFromDor(
+      ReservoirDMSUrl,
+      xml.RepresentedObject,
+      client,
+      context
+    );
 
     this.data = {
       ...(await this.AbstractCommonResources(context)),

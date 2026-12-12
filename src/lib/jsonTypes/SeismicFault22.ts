@@ -10,8 +10,9 @@ import {
 
 import {
   Data,
+  FrameOfReferenceMetaDataItem,
   SeismicFault
-} from "./Generated/work-product-component/SeismicFault.1.3.0";
+} from "./Generated/work-product-component/SeismicFault.2.0.0";
 
 /**
  * Extract SeismicFault information from a resqml 2.2 AbstractRepresentation
@@ -24,9 +25,9 @@ export class SeismicFault22OSDU
   extends ResqmlWorkProductComponent<
     SimpleJson<resqml22.AbstractRepresentation>
   >
-  implements SeismicFault
-{
+  implements SeismicFault {
   public data: Data = {};
+  public meta?: FrameOfReferenceMetaDataItem[];
 
   constructor(
     xml: SimpleJson<resqml22.AbstractRepresentation>,
@@ -38,9 +39,9 @@ export class SeismicFault22OSDU
   private elementCount(xml: SimpleJson<resqml22.AbstractRepresentation>):
     | undefined
     | {
-        Count: number;
-        IndexableElementID: string; //this.reference("IndexableElement", "cells")
-      }[] {
+      Count: number;
+      IndexableElementID: string; //this.reference("IndexableElement", "cells")
+    }[] {
     if (this.__context === undefined) {
       return undefined;
     }
@@ -83,11 +84,11 @@ export class SeismicFault22OSDU
       return elements;
     } else if (xml.$type === "resqml22.PolylineSetRepresentation") {
       const polyLine = xml as SimpleJson<resqml22.PolylineSetRepresentation>;
-      let Count = 0;
+      let EdgeCount = 0;
       let NodeCount = 0;
       polyLine.LinePatch.forEach(p => {
-        NodeCount = p.NodeCount;
-        Count += p.ClosedPolylines ? p.NodeCount : p.NodeCount - 1;
+        NodeCount += p.NodeCount;
+        EdgeCount += p.ClosedPolylines ? p.NodeCount : p.NodeCount - 1;
       });
       return [
         {
@@ -96,7 +97,7 @@ export class SeismicFault22OSDU
             context.addReferenceData("IndexableElement", "nodes") || ""
         },
         {
-          Count,
+          Count: EdgeCount,
           IndexableElementID:
             context.addReferenceData("IndexableElement", "edges") || ""
         }
@@ -112,12 +113,12 @@ export class SeismicFault22OSDU
       });
       return NodeCount
         ? [
-            {
-              Count: NodeCount,
-              IndexableElementID:
-                context.addReferenceData("IndexableElement", "nodes") || ""
-            }
-          ]
+          {
+            Count: NodeCount,
+            IndexableElementID:
+              context.addReferenceData("IndexableElement", "nodes") || ""
+          }
+        ]
         : undefined;
     } else if (xml.$type === "resqml22.PolylineRepresentation") {
       const line = xml as SimpleJson<resqml22.PolylineRepresentation>;
@@ -127,17 +128,17 @@ export class SeismicFault22OSDU
         line.IsClosed || NodeCount === undefined ? NodeCount : NodeCount - 1;
       return NodeCount && Count
         ? [
-            {
-              Count: NodeCount,
-              IndexableElementID:
-                context.addReferenceData("IndexableElement", "nodes") || ""
-            },
-            {
-              Count,
-              IndexableElementID:
-                context.addReferenceData("IndexableElement", "edges") || ""
-            }
-          ]
+          {
+            Count: NodeCount,
+            IndexableElementID:
+              context.addReferenceData("IndexableElement", "nodes") || ""
+          },
+          {
+            Count,
+            IndexableElementID:
+              context.addReferenceData("IndexableElement", "edges") || ""
+          }
+        ]
         : undefined;
     }
     return undefined;
@@ -154,43 +155,25 @@ export class SeismicFault22OSDU
     }
 
     const geometries = getGeometries(xml);
-    let seismicSupport = undefined;
+    let seismicBinGridSupport = undefined;
     for (const p of geometries) {
-      if (p.SeismicCoordinates !== undefined) {
-        seismicSupport = p.SeismicCoordinates.SeismicSupport;
+      if (p.SeismicCoordinates?.$type === "resqml22.Seismic3dCoordinates") {
+        seismicBinGridSupport = p.SeismicCoordinates.SeismicSupport;
       }
     }
-
-    let BinGridID = undefined;
-    if (seismicSupport !== undefined) {
-      if (seismicSupport.$type === "resqml22.Grid2dRepresentation") {
-        BinGridID = await SeismicFault22OSDU.dorToSrn(
-          ReservoirDMSUrl,
-          seismicSupport,
-          client,
-          context
-        );
-      }
-    }
-
-    let Role = undefined;
-    if ("SurfaceRole" in xml) {
-      Role = (xml as any).SurfaceRole;
-    } else if ("LineRole" in xml) {
-      Role = (xml as any).LineRole;
-    }
+    const seismicBinGridSrn = await SeismicFault22OSDU.dorToSrn(ReservoirDMSUrl, seismicBinGridSupport, client, context);
 
     const interpretation =
       xml.RepresentedObject?.QualifiedType === "resqml22.FaultInterpretation"
         ? (xml.RepresentedObject
-            ?._data as SimpleJson<resqml22.FaultInterpretation>)
+          ?._data as SimpleJson<resqml22.FaultInterpretation>)
         : undefined;
 
     this.data = {
       ...(await this.AbstractCommonResources(context)),
       ...(await this.AbstractWPCGroupType(ReservoirDMSUrl, context)),
       ...(await this.AbstractWorkProductComponent(xml, context)),
-      BinGridID,
+      BinGridID: seismicBinGridSrn?.includes(":work-product-component--SeismicBinGrid:") ? seismicBinGridSrn : undefined,
       IndexableElementCount: this.elementCount(xml),
       InterpretationID: await SeismicFault22OSDU.dorToSrn(
         ReservoirDMSUrl,
@@ -203,20 +186,28 @@ export class SeismicFault22OSDU
         geometries.length === 0
           ? undefined
           : await SeismicFault22OSDU.dorToSrn(
-              ReservoirDMSUrl,
-              geometries[0].LocalCrs,
-              client,
-              context
-            ),
+            ReservoirDMSUrl,
+            geometries[0].LocalCrs,
+            client,
+            context
+          ),
       RealizationIndex: undefined,
       TimeSeries: undefined,
       Interpreter: xml.Citation.Originator,
-      Remark: undefined,
       Seismic2DInterpretationSetID: undefined,
       Seismic3DInterpretationSetID: undefined,
       SeismicLineGeometryIDs: undefined,
       SeismicPickingTypeID: undefined,
       SeismicTraceDataIDs: undefined,
+      // RESQML has no "fault sticks" role: it is the default for a PolylineSet that carries no LineRole.
+      RepresentationRole: context.addReferenceData(
+        "RepresentationRole",
+        this.resqmlRoleToOsduRepRole(
+          xml,
+          xml.$type?.includes("PolylineSetRepresentation") ? "FaultSticks" : undefined
+        )
+      ),
+      RepresentationType: ResqmlWorkProductComponent.resqmlRepTypeToOsduRepType(xml.$type, context),
       ExtensionProperties: undefined
     };
 
@@ -239,6 +230,10 @@ export class SeismicFault22OSDU
 
       this.data.SpatialPoint = SpatialPoint;
       this.data.SpatialArea = SpatialArea;
+      (this.data.DomainTypeID = this.data.DomainTypeID =
+        context.addReferenceData("DomainType", Domain)),
+        (this.meta = [FrameOfReferenceCRS]);
+
       if (this.data.IndexableElementCount === undefined) {
         this.data.IndexableElementCount = [];
       }
