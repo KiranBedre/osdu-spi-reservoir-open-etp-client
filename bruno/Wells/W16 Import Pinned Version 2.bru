@@ -1,0 +1,39 @@
+meta {
+  name: W16 Import Pinned Version 2
+  type: http
+  seq: 16
+}
+
+put {
+  url: {{host}}/dataspaces/{{wellsDataspaceId}}/import/logs
+  body: json
+  auth: none
+}
+
+headers {
+  data-partition-id: {{data-partition-id}}
+  Authorization: Bearer {{access_token}}
+}
+
+body:json {
+  {
+    "id": "osdu:work-product-component--WellLog:SYNTH-LOG-X",
+    "version": 2
+  }
+}
+
+docs {
+  T-W2.2 (second half). Re-pin version=2: same uuid, provenance v2.
+}
+
+tests {
+  test("status is 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+
+  test("v2 pinned", function () {
+    const b = res.getBody();
+    expect(b.channelSetUuid).to.equal("9629c69f-47f0-533d-941e-93728dabf5de");
+    expect(b.source.version).to.equal(2);
+  });
+}

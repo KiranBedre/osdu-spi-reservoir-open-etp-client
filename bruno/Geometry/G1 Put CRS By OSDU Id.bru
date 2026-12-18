@@ -1,0 +1,65 @@
+meta {
+  name: G1 Put CRS By OSDU Id
+  type: http
+  seq: 1
+}
+
+put {
+  url: {{host}}/dataspaces/{{testDataspaceId}}/import/crs
+  body: json
+  auth: none
+}
+
+headers {
+  data-partition-id: {{data-partition-id}}
+  Authorization: Bearer {{access_token}}
+}
+
+body:json {
+  {
+    "osduCrsId": "BoundProjected:EPSG::23031_EPSG::1612",
+    "osduVerticalCrsId": "Vertical:EPSG::5714",
+    "domain": "depth",
+    "projectedCrsName": "ED50 / UTM zone 31N",
+    "verticalCrsName": "MSL depth",
+    "originator": "BrunoCLI"
+  }
+}
+
+script:post-response {
+  const b = res.getBody();
+  if (b && b.uuid) {
+    bru.setVar("geomCrsUuid", b.uuid);
+  }
+}
+
+docs {
+  Route coverage: PUT /dataspaces/:ds/import/crs — resolves OSDU CRS ids to a
+  deterministic identity uuid, writes the LocalDepth3dCrs because it is absent,
+  and echoes the OSDU compound-CRS projection. G2 repeats the call and expects
+  the same uuid with created=false (idempotent find-or-create).
+}
+
+tests {
+  test("status is 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+
+  test("created a CRS with identity uuid and OSDU ids", function () {
+    const b = res.getBody();
+    expect(b.uuid).to.be.a("string").with.length(36);
+    // Identity uuid is deterministic: a re-run against a persisted dataspace
+    // finds the CRS instead of writing it (G2 proves the idempotency).
+    expect(b.created).to.be.a("boolean");
+    expect(b.crsType).to.equal("obj_LocalDepth3dCrs");
+    expect(b.domain).to.equal("depth");
+    expect(b.osduCrsId).to.equal("BoundProjected:EPSG::23031_EPSG::1612");
+    expect(b.osduVerticalCrsId).to.equal("Vertical:EPSG::5714");
+    expect(b.identity.epsgProjected).to.equal(23031);
+    expect(b.identity.boundCtEpsg).to.equal(1612);
+    expect(b.identity.zIncreasingDownward).to.equal(true);
+    expect(b.completeness.complete).to.equal(true);
+    expect(b.objects).to.equal(b.created ? 1 : 0);
+    expect(b.arrays).to.equal(0);
+  });
+}

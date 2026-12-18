@@ -84,10 +84,10 @@ describe("New read-only controllers and problem+json", () => {
         });
     });
 
-    describe("GET /pwls/catalog", () => {
+    describe("GET /vocab/pwls", () => {
         it("returns the catalogue as JSON by default", async () => {
             const res = await request(server)
-                .get(`${restApiServerPath}/pwls/catalog`)
+                .get(`${restApiServerPath}/vocab/pwls`)
                 .expect("Content-Type", /json/)
                 .expect(200);
             expect(res.body).toHaveProperty("properties");
@@ -97,7 +97,7 @@ describe("New read-only controllers and problem+json", () => {
 
         it("returns a SKOS concept scheme when Turtle is requested", async () => {
             const res = await request(server)
-                .get(`${restApiServerPath}/pwls/catalog`)
+                .get(`${restApiServerPath}/vocab/pwls`)
                 .set("Accept", "text/turtle")
                 .expect("Content-Type", /turtle/)
                 .expect(200);

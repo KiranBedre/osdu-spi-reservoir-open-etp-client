@@ -125,7 +125,7 @@ function validateEndpoint(curves: CurveEntry[]) {
 // --- Tests ---
 
 describe("PwlsController", () => {
-  describe("GET /pwls/status", () => {
+  describe("getPwlsStatus (status field of GET /vocab/pwls)", () => {
     it("should return status with properties, mnemonics, and vendors", () => {
       const status = getPwlsStatus();
       expect(status.properties).toBe(875);
@@ -134,7 +134,7 @@ describe("PwlsController", () => {
     });
   });
 
-  describe("GET /pwls/resolve", () => {
+  describe("GET /vocab/pwls?mnemonic=", () => {
     it("should resolve a known SLB mnemonic (GR)", () => {
       const result = resolveEndpoint("GR");
       expect(result.resolved).toBe(true);
@@ -181,7 +181,7 @@ describe("PwlsController", () => {
     });
   });
 
-  describe("POST /pwls/validate", () => {
+  describe("POST /vocab/pwls/validate", () => {
     it("should validate a mix of known and unknown curves", () => {
       const response = validateEndpoint([
         { mnemonic: "GR", uom: "gAPI" },
@@ -282,7 +282,7 @@ describe("PwlsController", () => {
     });
   });
 
-  describe("POST /pwls/catalog", () => {
+  describe("PUT /vocab/pwls", () => {
     it("should load a custom vendor catalog", () => {
       const catalog = {
         schemaVersion: "1.0.0" as const,

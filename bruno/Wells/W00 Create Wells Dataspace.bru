@@ -1,0 +1,46 @@
+meta {
+  name: W00 Create Wells Dataspace
+  type: http
+  seq: 0
+}
+
+post {
+  url: {{host}}/dataspaces
+  body: json
+  auth: none
+}
+
+headers {
+  data-partition-id: {{data-partition-id}}
+  Authorization: Bearer {{access_token}}
+}
+
+body:json {
+  [
+    {
+      "DataspaceId": "{{wellsDataspaceIdRaw}}",
+      "Path": "{{wellsDataspaceIdRaw}}",
+      "CustomData": {
+        "viewers": ["{{defaultViewers}}"],
+        "owners": ["{{defaultOwners}}"],
+        "legaltags": ["{{defaultLegalTag}}"],
+        "otherRelevantDataCountries": ["US"]
+      }
+    }
+  ]
+}
+
+docs {
+  Wells folder prerequisite (1/2). Creates the dedicated `test/wells` dataspace
+  that every later request in this folder reads and writes. The folder asserts
+  exact object counts (W07/W11/W20/W30/W34) and the exact set of master-data
+  records a manifest build mints (W35/W37), so it must not share a dataspace
+  with folders that store their own wells (WITSML, Grids, ...). Torn down by
+  W40.
+}
+
+tests {
+  test("status is 200 or 201", function () {
+    expect(res.getStatus()).to.be.oneOf([200, 201]);
+  });
+}

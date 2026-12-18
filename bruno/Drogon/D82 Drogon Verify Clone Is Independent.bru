@@ -1,0 +1,40 @@
+meta {
+  name: D82 Drogon Verify Clone Is Independent
+  type: http
+  seq: 82
+}
+
+get {
+  url: {{host}}/dataspaces/{{drogonDataspaceId}}/resources/resqml20.obj_WellboreTrajectoryRepresentation/{{drogonClonedTrajectoryGuid}}/sources
+  body: none
+  auth: none
+}
+
+headers {
+  data-partition-id: {{data-partition-id}}
+  Authorization: Bearer {{access_token}}
+}
+
+docs {
+  Drogon lifecycle (clone, verify). The cloned trajectory must exist and its
+  sources must be the *cloned* frame / Activity, i.e. references were rewritten
+  to the new UUIDs: none of the original trajectory's sources may point at the
+  copy.
+}
+
+tests {
+  test("status is 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+
+  test("cloned trajectory has rewritten sources (count = clone set minus the root)", function () {
+    const body = res.getBody();
+    expect(body).to.be.an("array");
+    const expected = Number(bru.getVar("drogonClonedCount")) - 1;
+    expect(body.length).to.equal(expected);
+    const original = bru.getVar("drogonTrajectoryGuid");
+    body.forEach(function (r) {
+      expect(r.uri).to.not.include(original);
+    });
+  });
+}

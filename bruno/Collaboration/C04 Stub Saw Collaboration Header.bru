@@ -1,0 +1,39 @@
+meta {
+  name: Stub Saw Collaboration Header
+  type: http
+  seq: 4
+}
+
+get {
+  url: {{wdmsStubHost}}/_stub/calls
+  body: none
+  auth: none
+}
+
+headers {
+  data-partition-id: {{data-partition-id}}
+  Authorization: Bearer {{access_token}}
+}
+
+docs {
+  Observes the stub call log: the Storage PUT of the WIP ingest carried the
+  project's x-collaboration header, while the reference-data existence checks
+  (GET /records/{reference-data id}) and the PWS calls carried none (scope
+  rule: shared reads vs collaboration writes).
+}
+
+tests {
+  test("Storage PUT carried the collaboration header", function () {
+    const puts = res.getBody().filter(function (c) { return c.method === "PUT" && c.path === "/api/storage/v2/records"; });
+    expect(puts).to.not.be.empty;
+    puts.forEach(function (c) { expect(c.collaboration).to.equal("id=" + bru.getVar("collabId") + ",application=rddms"); });
+  });
+
+  test("reference-data reads and PWS calls are shared-scope", function () {
+    const shared = res.getBody().filter(function (c) {
+      return c.path.indexOf("/api/pws/") === 0 || /\/api\/storage\/v2\/records\/[^/]*reference-data--/.test(c.path);
+    });
+    expect(shared).to.not.be.empty;
+    shared.forEach(function (c) { expect(c.collaboration, c.method + " " + c.path).to.equal(undefined); });
+  });
+}

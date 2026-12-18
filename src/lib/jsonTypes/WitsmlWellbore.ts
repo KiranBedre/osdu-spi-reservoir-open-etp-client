@@ -77,10 +77,17 @@ export class WitsmlWellboreOSDU
   }
 }
 
+/**
+ * master-data--Wellbore from a `witsml21.Wellbore`. Declines (undefined)
+ * when the Wellbore has no `osdu` alias and the catalog already holds the
+ * record RDDMS minted for it (see `OSDUContext.isMintedRecordCatalogued`).
+ */
 export const WitsmlWellboreManifest = async (
   uri: string,
   xml: SimpleJson<witsml21.Wellbore>,
   context: OSDUContext,
   client: ResqmlClient
-): Promise<WitsmlWellboreOSDU> =>
-  new WitsmlWellboreOSDU(xml, context).initData(uri, xml, client);
+): Promise<WitsmlWellboreOSDU | undefined> => {
+  const instance = await new WitsmlWellboreOSDU(xml, context).initData(uri, xml, client);
+  return (await context.isMintedRecordCatalogued(xml, instance.id)) ? undefined : instance;
+};

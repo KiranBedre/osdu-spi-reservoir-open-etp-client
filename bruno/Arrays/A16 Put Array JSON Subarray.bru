@@ -1,0 +1,50 @@
+meta {
+  name: A16 Put Array JSON Subarray
+  type: http
+  seq: 16
+}
+
+put {
+  url: {{host}}/dataspaces/{{testDataspaceId}}/resources/arrays
+  body: json
+  auth: none
+}
+
+headers {
+  data-partition-id: {{data-partition-id}}
+  Authorization: Bearer {{access_token}}
+}
+
+body:json {
+  [
+    {
+      "ContainerType": "eml20.obj_EpcExternalPartReference",
+      "ContainerUuid": "{{ext_guid}}",
+      "PathInResource": "/RESQML/{{psr_guid}}/i32_patch1",
+      "Dimensions": [2, 3],
+      "Starts": [1, 0],
+      "Counts": [1, 3],
+      "Data": [70, 80, 90],
+      "ArrayType": "Int32Array"
+    }
+  ]
+}
+
+docs {
+  JSON batch route with `Starts` + `Counts`: overwrite only the second row of
+  the 2x3 Int32 array (ETP PutDataSubarrays). `Data` length must equal the
+  product of `Counts` (3), not of `Dimensions` (6). The read-back verifies the
+  first row is untouched.
+}
+
+tests {
+  test("status is 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+
+  test("store accepted the subarray", function () {
+    const body = res.getBody();
+    expect(body).to.be.an("array").with.lengthOf(1);
+    expect(body[0]).to.equal(true);
+  });
+}

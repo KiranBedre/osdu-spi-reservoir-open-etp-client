@@ -1,0 +1,51 @@
+meta {
+  name: W11 Stored Objects After Trajectory Import
+  type: http
+  seq: 11
+}
+
+get {
+  url: {{host}}/dataspaces/{{wellsDataspaceId}}/resources/all
+  body: none
+  auth: none
+}
+
+headers {
+  data-partition-id: {{data-partition-id}}
+  Authorization: Bearer {{access_token}}
+}
+
+docs {
+  T-W1.5 oracle. No new Well/Wellbore (anchors reused by identity); one more
+  witsml21.Trajectory plus the derived RESQML set (one
+  WellboreTrajectoryRepresentation, MdDatum, WellboreInterpretation,
+  WellboreFeature) on top of seq 4's.
+}
+
+tests {
+    // type -> number of stored objects, from the flat resource list
+    function countByType(body) {
+      const counts = {};
+      for (const r of body) {
+        const m = /\/([A-Za-z0-9]+\.[A-Za-z0-9_]+)\(/.exec(r.uri);
+        if (m) { counts[m[1]] = (counts[m[1]] || 0) + 1; }
+      }
+      return counts;
+    }
+
+  test("status is 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+
+  test("anchors reused, trajectory + RESQML derivation added once", function () {
+    const counts = countByType(res.getBody());
+    expect(counts["witsml21.Well"] || 0, "witsml21.Well").to.equal(2);
+    expect(counts["witsml21.Wellbore"] || 0, "witsml21.Wellbore").to.equal(2);
+    expect(counts["witsml21.ChannelSet"] || 0, "witsml21.ChannelSet").to.equal(1);
+    expect(counts["witsml21.Trajectory"] || 0, "witsml21.Trajectory").to.equal(2);
+    expect(counts["resqml20.obj_WellboreTrajectoryRepresentation"] || 0, "resqml20.obj_WellboreTrajectoryRepresentation").to.equal(2);
+    expect(counts["resqml20.obj_MdDatum"] || 0, "resqml20.obj_MdDatum").to.equal(2);
+    expect(counts["resqml20.obj_WellboreInterpretation"] || 0, "resqml20.obj_WellboreInterpretation").to.equal(2);
+    expect(counts["resqml20.obj_WellboreFeature"] || 0, "resqml20.obj_WellboreFeature").to.equal(2);
+  });
+}

@@ -1,11 +1,11 @@
 meta {
   name: Store Object JSON
   type: http
-  seq: 7
+  seq: 2
 }
 
 put {
-  url: {{host}}/witsml/store
+  url: {{host}}/dataspaces/{{testDataspaceId}}/import/witsml
   body: json
   auth: none
 }
@@ -24,7 +24,7 @@ docs {
 
 body:json {
   {
-    "dataspace": "{{dataspaceIdRaw}}",
+    "dataspace": "{{testDataspaceIdRaw}}",
     "json": [
       {
         "$type": "witsml21.Well",

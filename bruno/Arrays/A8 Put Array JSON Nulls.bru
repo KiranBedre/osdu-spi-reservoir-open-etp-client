@@ -1,0 +1,47 @@
+meta {
+  name: A8 Put Array JSON Nulls
+  type: http
+  seq: 8
+}
+
+put {
+  url: {{host}}/dataspaces/{{testDataspaceId}}/resources/arrays
+  body: json
+  auth: none
+}
+
+headers {
+  data-partition-id: {{data-partition-id}}
+  Authorization: Bearer {{access_token}}
+}
+
+body:json {
+  [
+    {
+      "ContainerType": "eml20.obj_EpcExternalPartReference",
+      "ContainerUuid": "{{ext_guid}}",
+      "PathInResource": "/RESQML/{{psr_guid}}/nan_patch5",
+      "Dimensions": [3],
+      "Data": [1.5, null, 2.5],
+      "ArrayType": "Float64Array"
+    }
+  ]
+}
+
+docs {
+  JSON batch route, float array with a JSON `null`: the gateway maps `null` to
+  IEEE 754 NaN (the RESQML/HDF5 missing-value convention) before the ETP put.
+  The read-back decodes the bytes (base64) and checks the middle element is NaN.
+}
+
+tests {
+  test("status is 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+
+  test("store accepted the array with a null element", function () {
+    const body = res.getBody();
+    expect(body).to.be.an("array").with.lengthOf(1);
+    expect(body[0]).to.equal(true);
+  });
+}

@@ -17,8 +17,8 @@ headers {
 
 body:json {
   {
-    "DataspaceId": "test/bruno-clone",
-    "Path": "test/bruno-clone",
+    "DataspaceId": "{{cloneDataspaceIdRaw}}",
+    "Path": "{{cloneDataspaceIdRaw}}",
     "CustomData": {
       "viewers": ["{{defaultViewers}}"],
       "owners": ["{{defaultOwners}}"],
@@ -28,11 +28,31 @@ body:json {
   }
 }
 
+docs {
+  Route coverage: POST /dataspaces/{id}/clone (server-side deep copy into a NEW
+  dataspace, same object UUIDs). Source is the _Setup scratch dataspace; the
+  clone is removed by the next request. The clone name is run-unique
+  (`cloneDataspaceId` env value + `-<CI_JOB_ID>`), see pre-request script.
+}
+
+script:pre-request {
+  // Run-unique clone target. Shared environments (CIMPL dev/prod) keep any
+  // dataspace a previous run failed to delete, owned by whichever principal
+  // created it; a fixed name then 400s here ("Space already exists") and the
+  // delete below 401s. The suffix is the CI job id when present so the name
+  // can be traced back to a pipeline, else a timestamp for interactive runs.
+  const runId = bru.getProcessEnv("CI_JOB_ID") || Date.now().toString(36);
+  const raw = bru.getEnvVar("cloneDataspaceIdRaw") + "-" + runId;
+  bru.setVar("cloneDataspaceIdRaw", raw);
+  bru.setVar("cloneDataspaceId", encodeURIComponent(raw));
+}
+
 tests {
-  // 403 = CI principal lacks create/clone entitlement on ACL-restricted envs
-  // (e.g. prod.osdu-main); 409 = clone target already exists. Consistent with
-  // Create Dataspace so cimpl-prod-test is not failed by missing entitlements.
-  test("status is 200 or 201 or 400 or 403 or 404 or 409", function () {
-    expect(res.getStatus()).to.be.oneOf([200, 201, 400, 403, 404, 409]);
+  test("status is 200 or 201", function () {
+    expect(res.getStatus()).to.be.oneOf([200, 201]);
+  });
+
+  test("returns the clone uri", function () {
+    expect(res.getBody()).to.equal("eml:///dataspace('" + bru.getVar("cloneDataspaceIdRaw") + "')");
   });
 }

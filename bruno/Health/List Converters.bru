@@ -5,7 +5,7 @@ meta {
 }
 
 get {
-  url: {{host}}/health/converters
+  url: {{host}}/info?include=converters
   body: none
   auth: none
 }
@@ -16,7 +16,7 @@ tests {
   });
 
   test("returns converter list", function () {
-    const body = res.getBody();
+    const body = res.getBody().converters || {};
     // Server may return array or {count, items}
     const items = Array.isArray(body) ? body : (body.items || []);
     expect(items.length || body.count).to.be.greaterThan(0);

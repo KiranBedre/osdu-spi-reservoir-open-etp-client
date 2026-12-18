@@ -21,8 +21,7 @@ import {
  */
 export class SeismicHorizon22OSDU
   extends ResqmlWorkProductComponent<SimpleJson<resqml22.Grid2dRepresentation>>
-  implements SeismicHorizon
-{
+  implements SeismicHorizon {
   public data: Data = {};
   public meta?: FrameOfReferenceMetaDataItem[];
 
@@ -98,10 +97,11 @@ export class SeismicHorizon22OSDU
     }
 
     const interpretation =
-      xml.RepresentedObject?.QualifiedType ===
-      "resqml22.obj_HorizonInterpretation"
+      /^resqml22\.(obj_)?HorizonInterpretation$/.test(
+        xml.RepresentedObject?.QualifiedType ?? ""
+      )
         ? (xml.RepresentedObject
-            ?._data as SimpleJson<resqml22.HorizonInterpretation>)
+          ?._data as SimpleJson<resqml22.HorizonInterpretation>)
         : undefined;
 
     const lat =
@@ -187,10 +187,7 @@ export class SeismicHorizon22OSDU
         "RepresentationRole",
         this.capitalize(Role)
       ),
-      RepresentationType: context.addReferenceData(
-        "RepresentationType",
-        xml.$type?.split(".")[1].slice(4)
-      ),
+      RepresentationType: ResqmlWorkProductComponent.resqmlRepTypeToOsduRepType(xml.$type, context),
       Seismic2DInterpretationSetID: undefined,
       Seismic3DInterpretationSetID: undefined,
       SeismicHorizonTypeID: undefined,

@@ -1,0 +1,28 @@
+meta {
+  name: A12 Read Back Base64 Array
+  type: http
+  seq: 12
+}
+
+get {
+  url: {{host}}/dataspaces/{{testDataspaceId}}/resources/eml20.obj_EpcExternalPartReference/{{ext_guid}}/arrays/{{b64_array_path_encoded}}
+  body: none
+  auth: none
+}
+
+headers {
+  data-partition-id: {{data-partition-id}}
+  Authorization: Bearer {{access_token}}
+}
+
+tests {
+  test("status is 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+
+  test("base64-written Float64 bytes decode to 1.5..4.5 in a 2x2 array", function () {
+    const body = res.getBody();
+    expect(body.data.dimensions.map(Number)).to.deep.equal([2, 2]);
+    expect(body.data.data.map(Number)).to.deep.equal([1.5, 2.5, 3.5, 4.5]);
+  });
+}

@@ -1,0 +1,58 @@
+meta {
+  name: G3 Put Points From Petrel
+  type: http
+  seq: 3
+}
+
+put {
+  url: {{host}}/dataspaces/{{testDataspaceId}}/import/points
+  body: json
+  auth: none
+}
+
+headers {
+  data-partition-id: {{data-partition-id}}
+  Authorization: Bearer {{access_token}}
+}
+
+body:json {
+  {
+    "title": "Bruno Petrel picks",
+    "crs": { "uuid": "{{geomCrsUuid}}" },
+    "format": "petrel",
+    "text": "# Petrel Points with attributes\n# Unit in X and Y direction: m\n# Unit in depth: m\nVERSION 1\nBEGIN HEADER\nWell\nX\nY\nZ\nEND HEADER\nW1 456100.0 5930200.0 1612.5\nW2 456125.0 5930200.0 1614.1\nW3 456150.0 5930200.0 1615.8\n",
+    "originator": "BrunoCLI"
+  }
+}
+
+script:post-response {
+  const b = res.getBody();
+  if (b && b.uuid) {
+    bru.setVar("geomPointSetUuid", b.uuid);
+  }
+}
+
+docs {
+  Route coverage: PUT /dataspaces/:ds/import/points with a Petrel
+  points-with-attributes file (string attribute column, X/Y/Z located by header
+  name, unit comments validated against the CRS) and an existing CRS by uuid.
+  Writes the PointSetRepresentation + its generated HDF proxy + 1 array.
+}
+
+tests {
+  test("status is 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+
+  test("wrote a point set with 3 nodes against the existing CRS", function () {
+    const b = res.getBody();
+    expect(b.uuid).to.be.a("string").with.length(36);
+    expect(b.type).to.equal("resqml20.obj_PointSetRepresentation");
+    expect(b.format).to.equal("petrel");
+    expect(b.nodeCount).to.equal(3);
+    expect(b.crs.uuid).to.equal(bru.getVar("geomCrsUuid"));
+    expect(b.crs.created).to.equal(false);
+    expect(b.objects).to.equal(2);
+    expect(b.arrays).to.equal(1);
+  });
+}

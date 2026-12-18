@@ -289,17 +289,22 @@ class ClassMaker {
   }
 
   /**
+   * Custom (non-Energistics) protocol numbers served by open-etp-server.
+   * Keep in sync with the `Protocol` enum symbols in etp.json.
+   */
+  private static readonly CUSTOM_PROTOCOLS: Readonly<Record<string, number>> = {
+    StoreOSDU: 2404,
+    DataspaceOSDU: 2424
+  };
+
+  /**
    * Provide a enum value for a given protocol, if not defined return default index
    * @param symbol
    * @param index
    * @returns
    */
   private protocolNumber(symbol: string, index: number): number {
-    // Custom Protocols
-    if (symbol === "DataspaceOSDU") {
-      return 2424;
-    }
-    return index;
+    return ClassMaker.CUSTOM_PROTOCOLS[symbol] ?? index;
   }
 
   /**
