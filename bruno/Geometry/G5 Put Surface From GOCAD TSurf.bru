@@ -1,0 +1,55 @@
+meta {
+  name: G5 Put Surface From GOCAD TSurf
+  type: http
+  seq: 5
+}
+
+put {
+  url: {{host}}/dataspaces/{{testDataspaceId}}/import/surface
+  body: json
+  auth: none
+}
+
+headers {
+  data-partition-id: {{data-partition-id}}
+  Authorization: Bearer {{access_token}}
+}
+
+body:json {
+  {
+    "crs": { "uuid": "{{geomCrsUuid}}" },
+    "text": "GOCAD TSurf 1\nHEADER {\nname: Bruno Top Volantis\n}\nGOCAD_ORIGINAL_COORDINATE_SYSTEM\nNAME Default\nAXIS_NAME \"X\" \"Y\" \"Z\"\nAXIS_UNIT \"m\" \"m\" \"m\"\nZPOSITIVE Depth\nEND_ORIGINAL_COORDINATE_SYSTEM\nTFACE\nVRTX 1 456100 5930200 1612.5\nVRTX 2 456200 5930200 1613.0\nVRTX 3 456150 5930300 1614.2\nVRTX 4 456250 5930300 1615.1\nTRGL 1 2 3\nTRGL 2 4 3\nEND\n",
+    "originator": "BrunoCLI"
+  }
+}
+
+script:post-response {
+  const b = res.getBody();
+  if (b && b.uuid) {
+    bru.setVar("geomTriSetUuid", b.uuid);
+  }
+}
+
+docs {
+  Route coverage: PUT /dataspaces/:ds/import/surface with a GOCAD TSurf; the
+  format is detected (no `format`), the title comes from the GOCAD `name:`, and
+  the header (ZPOSITIVE Depth, AXIS_UNIT m) agrees with the CRS. Writes the
+  TriangulatedSetRepresentation + HDF proxy, 2 arrays (points, triangles).
+}
+
+tests {
+  test("status is 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+
+  test("wrote a 4-node 2-triangle surface", function () {
+    const b = res.getBody();
+    expect(b.type).to.equal("resqml20.obj_TriangulatedSetRepresentation");
+    expect(b.format).to.equal("gocad");
+    expect(b.nodeCount).to.equal(4);
+    expect(b.triangleCount).to.equal(2);
+    expect(b.crs.uuid).to.equal(bru.getVar("geomCrsUuid"));
+    expect(b.objects).to.equal(2);
+    expect(b.arrays).to.equal(2);
+  });
+}

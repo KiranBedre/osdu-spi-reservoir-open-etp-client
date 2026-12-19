@@ -246,4 +246,30 @@ describe("buildPwlsSkosDocument", () => {
         const ttl = documentToTurtle(buildPwlsSkosDocument({ includeMnemonics: true }));
         expect(ttl).toContain("skos:altLabel");
     });
+
+    it("links every concept into the tree and to its OSDU PropertyType", () => {
+        const doc = buildPwlsSkosDocument({ includeMnemonics: false });
+        const concepts = doc.subjects.filter(s =>
+            s.predicates.some(p => p.objects.some(o => "iri" in o && o.iri.endsWith("#Concept")))
+        );
+        expect(concepts.length).toBeGreaterThan(800);
+        const iris = new Set(doc.subjects.map(s => s.iri));
+        let broader = 0;
+        let top = 0;
+        let withUuid = 0;
+        for (const c of concepts) {
+            const b = c.predicates.find(p => p.predicate.endsWith("#broader"));
+            const t = c.predicates.find(p => p.predicate.endsWith("#topConceptOf"));
+            expect(Boolean(b) !== Boolean(t)).toBe(true);
+            if (b) {
+                broader++;
+                for (const o of b.objects) expect("iri" in o && iris.has(o.iri)).toBe(true);
+            } else top++;
+            if (c.predicates.some(p => p.predicate.endsWith("propertyTypeId"))) withUuid++;
+        }
+        expect(broader).toBeGreaterThan(top);
+        expect(top).toBeGreaterThan(0);
+        // PWLS v4 names without an OSDU PropertyType record (currently 2) carry no UUID
+        expect(concepts.length - withUuid).toBeLessThanOrEqual(2);
+    });
 });

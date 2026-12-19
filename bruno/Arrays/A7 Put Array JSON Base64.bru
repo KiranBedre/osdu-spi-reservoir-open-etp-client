@@ -1,0 +1,48 @@
+meta {
+  name: A7 Put Array JSON Base64
+  type: http
+  seq: 7
+}
+
+put {
+  url: {{host}}/dataspaces/{{testDataspaceId}}/resources/arrays
+  body: json
+  auth: none
+}
+
+headers {
+  data-partition-id: {{data-partition-id}}
+  Authorization: Bearer {{access_token}}
+}
+
+body:json {
+  [
+    {
+      "ContainerType": "eml20.obj_EpcExternalPartReference",
+      "ContainerUuid": "{{ext_guid}}",
+      "PathInResource": "/RESQML/{{psr_guid}}/b64_patch4",
+      "Dimensions": [2, 2],
+      "Data": "AAAAAAAA+D8AAAAAAAAEQAAAAAAAAAxAAAAAAAAAEkA=",
+      "ArrayType": "Float64Array"
+    }
+  ]
+}
+
+docs {
+  JSON batch route, `Data` as a base64 string instead of a JSON number array:
+  the 32 bytes are four little-endian Float64 values 1.5, 2.5, 3.5, 4.5 (2x2).
+  This is the compact transport for the JSON route (the alternative to the raw
+  octet-stream PUT); the read-back checks the values as JSON numbers.
+}
+
+tests {
+  test("status is 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+
+  test("store accepted the base64 array", function () {
+    const body = res.getBody();
+    expect(body).to.be.an("array").with.lengthOf(1);
+    expect(body[0]).to.equal(true);
+  });
+}

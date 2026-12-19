@@ -17,6 +17,7 @@
 import {
   Controller,
   Get,
+  NotFoundException,
   Param,
   Query,
   Req,
@@ -35,6 +36,7 @@ import {
   ApiNotFoundResponse,
   ApiOkResponse,
   ApiOperation,
+  ApiProduces,
   ApiProperty,
   ApiQuery,
   ApiQueryOptions,
@@ -63,11 +65,13 @@ import {
   HasBearerGuard,
   HasDataPartitionGuard,
   OptionalParseBoolPipe,
+  OptionalParseIntPipe,
   createSession,
   dataObjectTypePattern,
   errorMessageSchema,
   extractDataPartitionId,
   extractToken,
+  extractUserInfo,
   getSchemasForType,
   httpErrorFromEtpError,
   partitionPattern,
@@ -81,13 +85,22 @@ import {
 
 import {
   datePattern,
+  resolveGraphOutput,
+  sendObjectGraphProjection,
   validNamePattern,
   versionQueryParam
 } from "./Resource.controller";
+import {
+  RDF_MIME_JSONLD,
+  RDF_MIME_NTRIPLES,
+  RDF_MIME_TURTLE
+} from "./RdfSerialization";
+import { EXPORT_MIME_CSV, EXPORT_MIME_GRAPHML } from "./GraphExport";
 
 import type { QueryInput } from "../ControllerUtils";
 
 import { bigIntToString } from "../../mlTypes/XmlJsonUtil";
+
 
 import logging from "../../common/Logging";
 
@@ -184,13 +197,24 @@ export const sendObjects = async (
 export const formatQueryParam: ApiQueryOptions = {
   name: "$format",
   required: false,
-  description: "Expected return format",
+  description:
+    "Expected return format. `json` (default) / `xml` return the object content. " +
+    "`turtle` | `jsonld` | `ntriples` return the object and its relationships as RDF, `csv` | `graphml` as a graph export " +
+    "(the same projection can be selected with the `Accept` header; use `depth` to widen the neighbourhood).",
   example: "json",
   schema: {
     type: "string",
-    enum: ["xml", "json"],
+    enum: ["xml", "json", "turtle", "jsonld", "ntriples", "csv", "graphml"],
     default: "json"
   }
+};
+
+export const objectGraphDepthQueryParam: ApiQueryOptions = {
+  name: "depth",
+  required: false,
+  description:
+    "Graph projections only (`$format=turtle|jsonld|ntriples|csv|graphml`): 1 = the object and its direct neighbours (default), N = recursive traversal.",
+  schema: { type: "number", format: "int32", minimum: 1, maximum: 1000 }
 };
 
 export const referencedContentQueryParam: ApiQueryOptions = {
@@ -232,7 +256,7 @@ export class EmlCitationDto {
   @ApiProperty({
     name: "Title",
     pattern: patternString(validNamePattern),
-    example: `My Grid`,
+    example: `Drogon Depth Ijk Grid`,
     description: "User friendly name of the object.",
     maxLength: 2048
   })
@@ -241,7 +265,7 @@ export class EmlCitationDto {
   @ApiProperty({
     name: "Originator",
     pattern: patternString(validNamePattern),
-    example: `me`,
+    example: `open-etp-client`,
     description: "Creator of the object.",
     maxLength: 2048
   })
@@ -259,7 +283,7 @@ export class EmlCitationDto {
   @ApiProperty({
     name: "Format",
     pattern: patternString(validNamePattern),
-    example: `[Vendor:Software:version]`,
+    example: `SenecaOil:open-etp-client:1.3.0`,
     description: "Identify the software that produces the object.",
     maxLength: 2048
   })
@@ -348,15 +372,25 @@ export default class ObjectsReadAPI {
   @Get(":dataObjectType/:guid")
   @ApiOperation({
     summary: "Get object content.",
-    description: `Retrieve the full content of a single data object by type and UUID. Returns Energistics XML by default, or JSON with \`$format=json\`.\n\n**JSON mode**: Adds \`$type\` annotations and converts XML attributes to JSON properties - useful for client-side processing without an XML parser.\n\n**arrayMetadata**: When \`true\`, includes inline metadata for all HDF5 arrays referenced by this object (dimensions, data type, path).`,
+    description: `Retrieve the full content of a single data object by type and UUID. Returns JSON by default, Energistics XML with \`$format=xml\`.\n\n**JSON mode**: Adds \`$type\` annotations and converts XML attributes to JSON properties - useful for client-side processing without an XML parser.\n\n**arrayMetadata**: When \`true\`, includes inline metadata for all HDF5 arrays referenced by this object (dimensions, data type, path).\n\n**Linked data / graph export**: \`$format=turtle|jsonld|ntriples\` (or \`Accept: text/turtle\`, \`application/ld+json\`, \`application/n-triples\`) returns the object **and its relationships** as RDF; \`csv\` / \`graphml\` export the same neighbourhood as a graph. \`depth\` widens the traversal; \`referencedContent\`/\`array*\` do not apply.`,
     servers: swaggerServers
   })
   @ApiQuery(versionQueryParam)
   @ApiQuery(formatQueryParam)
+  @ApiQuery(objectGraphDepthQueryParam)
   @ApiQuery(referencedContentQueryParam)
   @ApiQuery(arrayValuesQueryParam)
   @ApiQuery(arrayMetadataQueryParam)
   @ApiQuery(transactionIdQueryParam)
+  @ApiProduces(
+    "application/json",
+    "application/x-resqml+xml",
+    RDF_MIME_TURTLE,
+    RDF_MIME_JSONLD,
+    RDF_MIME_NTRIPLES,
+    EXPORT_MIME_CSV,
+    EXPORT_MIME_GRAPHML
+  )
   @ApiOkResponse({
     description: "Success",
     content: {
@@ -382,12 +416,16 @@ export default class ObjectsReadAPI {
     @Req() request: express.Request,
     @Res() res: express.Response,
     @Query("version") version?: string,
-    @Query("$format") format: "xml" | "json" = "json",
+    @Query("$format") format: string = "json",
     @Query("transactionId") transactionId?: string,
     @Query("referencedContent", OptionalParseBoolPipe) referencedContent = true,
     @Query("arrayValues", OptionalParseBoolPipe) arrayValues = false,
-    @Query("arrayMetadata", OptionalParseBoolPipe) arrayMetadata = false
+    @Query("arrayMetadata", OptionalParseBoolPipe) arrayMetadata = false,
+    @Query("depth", OptionalParseIntPipe) depth?: number
   ): Promise<void> {
+    if (resolveGraphOutput(request.headers.accept, format)) {
+      return sendObjectGraphProjection(params, { version, depth, format, transactionId }, request, res);
+    }
     logger.info("Received request to fetch data object.");
 
     const m = params.dataObjectType.match(
@@ -424,7 +462,8 @@ export default class ObjectsReadAPI {
         extractToken(request),
         extractDataPartitionId(request),
         undefined,
-        transactionId
+        transactionId,
+        extractUserInfo(request)
       );
       logger.info("Session created successfully.");
 
@@ -433,12 +472,24 @@ export default class ObjectsReadAPI {
         {},
         c,
         uris,
-        format,
+        format as "xml" | "json",
         referencedContent,
         arrayValues,
         arrayMetadata
       );
       logger.info("Data object fetched successfully.");
+
+      // A single-object GET must 404 on a missing object instead of
+      // answering 200 with an empty list / empty DataObjects envelope.
+      const empty =
+        typeof b === "string"
+          ? b.trim() === "[]" || /<DataObjects>\s*<\/DataObjects>$/.test(b)
+          : Array.isArray(b) && b.length === 0;
+      if (empty) {
+        throw new NotFoundException({
+          description: `Object not found: ${uris[0]}`
+        });
+      }
 
       if (!transactionId) {
         logger.info("Closing session...");

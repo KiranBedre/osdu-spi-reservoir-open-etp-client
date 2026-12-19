@@ -1,0 +1,29 @@
+meta {
+  name: Get Collaboration Shows Trusted
+  type: http
+  seq: 9
+}
+
+get {
+  url: {{host}}/dataspaces/{{seededDataspaceId}}/collaboration
+  body: none
+  auth: none
+}
+
+headers {
+  data-partition-id: {{data-partition-id}}
+  Authorization: Bearer {{access_token}}
+}
+
+docs {
+  After C08 the project lists the assigned ids as trusted members next to
+  the WIP ones.
+}
+
+tests {
+  test("trusted members are listed", function () {
+    expect(res.getStatus()).to.equal(200);
+    expect(res.getBody().resources).to.have.members(JSON.parse(bru.getVar("collabMissing")));
+    expect(res.getBody().wipResources).to.not.be.empty;
+  });
+}

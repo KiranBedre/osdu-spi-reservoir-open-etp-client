@@ -1,0 +1,51 @@
+meta {
+  name: G7 List CRS Via Info Include
+  type: http
+  seq: 7
+}
+
+get {
+  url: {{host}}/dataspaces/{{testDataspaceId}}/info?include=crs
+  body: none
+  auth: none
+}
+
+params:query {
+  include: crs
+}
+
+headers {
+  data-partition-id: {{data-partition-id}}
+  Authorization: Bearer {{access_token}}
+}
+
+docs {
+  Route coverage: GET /dataspaces/:ds/info?include=crs — the dataspace info
+  plus every LocalDepth3dCrs / LocalTime3dCrs with identity and OSDU ids. Both
+  CRSs written by the Geometry folder (G1 by OSDU id, G4 on the fly) must be
+  listed with identityUuid=true.
+}
+
+tests {
+  test("status is 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+
+  test("lists the Geometry CRSs with identity and OSDU ids", function () {
+    const b = res.getBody();
+    expect(b.path).to.be.a("string");
+    expect(b.crs).to.be.an("array");
+    const byUuid = Object.fromEntries(b.crs.map(c => [c.uuid, c]));
+    const ed50 = byUuid[bru.getVar("geomCrsUuid")];
+    const utm32 = byUuid[bru.getVar("geomCrs25832Uuid")];
+    expect(ed50, "G1 CRS listed").to.exist;
+    expect(utm32, "G4 CRS listed").to.exist;
+    expect(ed50.type).to.equal("resqml20.obj_LocalDepth3dCrs");
+    expect(ed50.identity.epsgProjected).to.equal(23031);
+    expect(ed50.identity.boundCtEpsg).to.equal(1612);
+    expect(ed50.osduCrsId).to.equal("BoundProjected:EPSG::23031_EPSG::1612");
+    expect(ed50.identityUuid).to.equal(true);
+    expect(utm32.identity.epsgProjected).to.equal(25832);
+    expect(utm32.osduCrsId).to.equal("Projected:EPSG::25832");
+  });
+}

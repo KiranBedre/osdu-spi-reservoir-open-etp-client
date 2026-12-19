@@ -1,0 +1,80 @@
+meta {
+  name: Put Horizon Picks
+  type: http
+  seq: 3
+}
+
+put {
+  url: {{host}}/dataspaces/{{testDataspaceId}}/import/horizon
+  body: json
+  auth: none
+}
+
+headers {
+  data-partition-id: {{data-partition-id}}
+  Authorization: Bearer {{access_token}}
+}
+
+body:json {
+  {
+    "title": "Bruno Top Horizon",
+    "crsUuid": "{{seedCrsUuid}}",
+    "domain": "depth",
+    "undefined": -999.25,
+    "binGridUuid": "{{seismicBinGridUuid}}",
+    "hdfUuid": "{{seedHdfUuid}}",
+    "featureSrn": "osdu:master-data--LocalBoundaryFeature:bruno-top-horizon:",
+    "columns": [
+      { "name": "x", "role": "x", "uom": "m" },
+      { "name": "y", "role": "y", "uom": "m" },
+      { "name": "z", "role": "z", "uom": "m" },
+      { "name": "il", "role": "inline" },
+      { "name": "xl", "role": "crossline" },
+      { "name": "amp", "role": "attribute:amplitude" }
+    ],
+    "rows": [
+      [456000.0, 5930000.0, 1850.5, 100, 200, 0.42],
+      [456012.5, 5930000.0, 1851.0, 101, 200, 0.40],
+      [456000.0, 5930025.0, -999.25, 100, 201, 0.10],
+      [456012.5, 5930025.0, 1849.0, 101, 201, 0.38]
+    ],
+    "originator": "BrunoCLI"
+  }
+}
+
+script:post-response {
+  const b = res.getBody();
+  if (b && b.representationUuid) {
+    bru.setVar("seismicHorizonUuid", b.representationUuid);
+  }
+}
+
+docs {
+  Route coverage: PUT /dataspaces/:ds/import/horizon — the lightweight horizon
+  ingestion contract. A role-tagged column table (x y z inline crossline
+  attribute:amplitude) becomes GeneticBoundaryFeature -> HorizonInterpretation
+  -> PointSetRepresentation with Seismic3dCoordinates on the bin grid written by
+  `Put Bin Grid`, plus one ContinuousProperty (amplitude). The -999.25 row is
+  dropped: 3 nodes. Arrays land in the seeded HDF proxy (`hdfUuid`), so
+  objects = 4 (feature, interpretation, point set, property) and arrays = 4
+  (points, inline, crossline, amplitude).
+}
+
+tests {
+  test("status is 200 or 201", function () {
+    expect(res.getStatus()).to.be.oneOf([200, 201]);
+  });
+
+  test("returns the horizon graph uuids and write summary", function () {
+    const b = res.getBody();
+    expect(b.representationUuid).to.be.a("string").with.length(36);
+    expect(b.interpretationUuid).to.be.a("string").with.length(36);
+    expect(b.featureUuid).to.be.a("string").with.length(36);
+    expect(b.seismicSupport).to.equal(true);
+    expect(b.nodeCount).to.equal(3);
+    expect(b.droppedRows).to.equal(1);
+    expect(Object.keys(b.propertyUuids)).to.eql(["amplitude"]);
+    expect(b.objects).to.equal(4);
+    expect(b.arrays).to.equal(4);
+  });
+}

@@ -64,10 +64,17 @@ export class WitsmlWellOSDU
   }
 }
 
+/**
+ * master-data--Well from a `witsml21.Well`. Declines (undefined) when the
+ * Well has no `osdu` alias and the catalog already holds the record RDDMS
+ * minted for it (see `OSDUContext.isMintedRecordCatalogued`).
+ */
 export const WitsmlWellManifest = async (
   uri: string,
   xml: SimpleJson<witsml21.Well>,
   context: OSDUContext,
   _client: ResqmlClient
-): Promise<WitsmlWellOSDU> =>
-  new WitsmlWellOSDU(xml, context).initData(uri, xml);
+): Promise<WitsmlWellOSDU | undefined> => {
+  const instance = await new WitsmlWellOSDU(xml, context).initData(uri, xml);
+  return (await context.isMintedRecordCatalogued(xml, instance.id)) ? undefined : instance;
+};

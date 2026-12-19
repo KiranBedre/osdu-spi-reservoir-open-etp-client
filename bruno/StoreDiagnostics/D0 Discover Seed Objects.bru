@@ -1,0 +1,55 @@
+meta {
+  name: D0 Discover Seed Objects
+  type: http
+  seq: 0
+}
+
+get {
+  url: {{host}}/dataspaces/{{testDataspaceId}}/resources/all
+  body: none
+  auth: none
+}
+
+headers {
+  data-partition-id: {{data-partition-id}}
+  Authorization: Bearer {{access_token}}
+}
+
+script:post-response {
+  // Resolve the CRS, HDF proxy and PointSet seeded by _Setup/S5: the PointSet
+  // references both, which is what the "still referenced" delete needs.
+  const body = res.getBody();
+  const items = Array.isArray(body) ? body : (body && body.resources) || [];
+  const findGuid = (type) => {
+    const re = new RegExp("\\." + type + "\\(([0-9a-fA-F-]{36})\\)");
+    for (const item of items) {
+      const m = (item.uri || "").match(re);
+      if (m) return m[1];
+    }
+    return undefined;
+  };
+  const crs = findGuid("obj_LocalDepth3dCrs");
+  const proxy = findGuid("obj_EpcExternalPartReference");
+  const psr = findGuid("obj_PointSetRepresentation");
+  if (crs) bru.setVar("diagCrsUuid", crs);
+  if (proxy) bru.setVar("diagProxyUuid", proxy);
+  if (psr) bru.setVar("diagPointSetUuid", psr);
+}
+
+docs {
+  Folder prerequisite for the store-diagnostics regression checks
+  (open-etp-server !617). Bruno runtime vars do not cross folders in CI, so
+  the seeded objects are rediscovered here.
+}
+
+tests {
+  test("status is 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+
+  test("seed CRS, HDF proxy and PointSet discovered", function () {
+    expect(bru.getVar("diagCrsUuid"), "crs").to.be.a("string").with.length(36);
+    expect(bru.getVar("diagProxyUuid"), "proxy").to.be.a("string").with.length(36);
+    expect(bru.getVar("diagPointSetUuid"), "pointset").to.be.a("string").with.length(36);
+  });
+}

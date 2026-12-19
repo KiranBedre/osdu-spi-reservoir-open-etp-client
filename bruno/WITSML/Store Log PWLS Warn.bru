@@ -1,0 +1,46 @@
+meta {
+  name: Store Log PWLS Warn
+  type: http
+  seq: 3
+}
+
+put {
+  url: {{host}}/dataspaces/{{testDataspaceId}}/import/witsml
+  body: json
+  auth: none
+}
+
+headers {
+  data-partition-id: {{data-partition-id}}
+  Authorization: Bearer {{access_token}}
+}
+
+docs {
+  `pwlsValidation: warn` never blocks the store: the curves are checked against
+  the PWLS catalogs before writing and the verdict is echoed in `pwls`
+  (unknown `ZZBRUNO`, known `GR`, `MD`).
+}
+
+body:json {
+  {
+    "dataspace": "{{testDataspaceIdRaw}}",
+    "pwlsValidation": "warn",
+    "pwlsVendor": "Schlumberger",
+    "xml": "<ChannelSet xmlns=\"http://www.energistics.org/energyml/data/witsmlv2\" xmlns:eml=\"http://www.energistics.org/energyml/data/commonv2\" schemaVersion=\"2.1\" uuid=\"6f1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d\"><eml:Citation><eml:Title>Bruno PWLS Warn Set</eml:Title><eml:Originator>Bruno</eml:Originator><eml:Creation>2026-07-10T00:00:00Z</eml:Creation><eml:Format>Reservoir DDMS Bruno</eml:Format><eml:LastUpdate>2026-07-10T00:00:00Z</eml:LastUpdate></eml:Citation><Channel><eml:Citation><eml:Title>GR</eml:Title><eml:Originator>Bruno</eml:Originator><eml:Creation>2026-07-10T00:00:00Z</eml:Creation><eml:Format>Reservoir DDMS Bruno</eml:Format><eml:LastUpdate>2026-07-10T00:00:00Z</eml:LastUpdate></eml:Citation><Mnemonic>GR</Mnemonic><DataType>double</DataType><Uom>gAPI</Uom></Channel><Channel><eml:Citation><eml:Title>ZZBRUNO</eml:Title><eml:Originator>Bruno</eml:Originator><eml:Creation>2026-07-10T00:00:00Z</eml:Creation><eml:Format>Reservoir DDMS Bruno</eml:Format><eml:LastUpdate>2026-07-10T00:00:00Z</eml:LastUpdate></eml:Citation><Mnemonic>ZZBRUNO</Mnemonic><DataType>double</DataType><Uom>m</Uom></Channel><Index><Mnemonic>MD</Mnemonic><Uom>m</Uom><IndexKind>measured depth</IndexKind><Direction>increasing</Direction></Index></ChannelSet>"
+  }
+}
+
+tests {
+  test("warn mode stores (never 422)", function () {
+    expect(res.getStatus()).to.be.oneOf([200, 201]);
+    expect(res.getBody().success).to.equal(true);
+  });
+  test("pwls verdict echoed", function () {
+    const p = res.getBody().pwls;
+    expect(p.mode).to.equal("warn");
+    expect(p.vendor).to.equal("Schlumberger");
+    expect(p.unknownMnemonics).to.include("ZZBRUNO");
+    expect(p.unknownMnemonics).to.not.include("GR");
+    expect(p.ambiguousMnemonics).to.be.an("array");
+  });
+}
