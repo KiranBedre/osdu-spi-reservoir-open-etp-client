@@ -1,0 +1,108 @@
+meta {
+  name: A5 Declare Array Properties
+  type: http
+  seq: 5
+}
+
+put {
+  url: {{host}}/dataspaces/{{testDataspaceId}}/resources
+  body: json
+  auth: none
+}
+
+headers {
+  data-partition-id: {{data-partition-id}}
+  Authorization: Bearer {{access_token}}
+}
+
+script:pre-request {
+  // One RESQML property per test array. The store refuses to commit orphan
+  // arrays (412 "N Orphan array(s)") and objects whose arrays are missing
+  // (412 "N Missing array(s)"), so the properties are declared in the SAME
+  // transaction as the array data written by the requests that follow.
+  function uuid() {
+    return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, function (c) {
+      var r = (Math.random() * 16) | 0;
+      var v = c === "x" ? r : (r & 0x3) | 0x8;
+      return v.toString(16);
+    });
+  }
+  const psr = bru.getVar("psr_guid");
+  const ext = bru.getVar("ext_guid");
+  const props = [
+    ["i32", "i32_patch1", "obj_DiscreteProperty", "IntegerHdf5Array", "Int32 2x3: JSON batch write, row 2 rewritten by the JSON subarray write"],
+    ["bin", "int8_patch2", "obj_DiscreteProperty", "IntegerHdf5Array", "Int8 2x4: binary write, row 2 rewritten by the binary subarray write"],
+    ["empty", "empty_patch3", "obj_ContinuousProperty", "DoubleHdf5Array", "Float32 2x2: declared by an empty binary body, metadata only"],
+    ["b64", "b64_patch4", "obj_ContinuousProperty", "DoubleHdf5Array", "Float64 2x2: base64 Data through the JSON batch route"],
+    ["nan", "nan_patch5", "obj_ContinuousProperty", "DoubleHdf5Array", "Float64 3: JSON null element stored as NaN"]
+  ];
+  const body = props.map(([p, suffix, rtype, atype, doc]) => {
+    const guid = uuid();
+    bru.setVar("prop_" + p + "_guid", guid);
+    bru.setVar(p + "_array_path_encoded", encodeURIComponent("/RESQML/" + psr + "/" + suffix));
+    const discrete = rtype === "obj_DiscreteProperty";
+    const values = {
+      "$type": "resqml20." + atype,
+      Values: {
+        "$type": "eml20.Hdf5Dataset",
+        PathInHdfFile: "/RESQML/" + psr + "/" + suffix,
+        HdfProxy: {
+          "$type": "eml20.DataObjectReference",
+          ContentType: "application/x-eml+xml;version=2.0;type=obj_EpcExternalPartReference",
+          Title: "CI HDF Proxy",
+          UUID: ext
+        }
+      }
+    };
+    if (discrete) values.NullValue = -9999;
+    const obj = {
+      "$type": "resqml20." + rtype,
+      SchemaVersion: "2.0",
+      Uuid: guid,
+      Citation: {
+        Title: "CI " + suffix,
+        Originator: "BrunoCLI",
+        Creation: "2026-01-01T00:00:00Z",
+        Format: "[ADME:BrunoCLI:1.0]",
+        Description: doc
+      },
+      Count: 1,
+      IndexableElement: "nodes",
+      PropertyKind: { "$type": "resqml20.StandardPropertyKind", Kind: discrete ? "discrete" : "continuous" },
+      SupportingRepresentation: {
+        "$type": "eml20.DataObjectReference",
+        ContentType: "application/x-resqml+xml;version=2.0;type=obj_PointSetRepresentation",
+        Title: "CI PointSet",
+        UUID: psr
+      },
+      PatchOfValues: [{ "$type": "resqml20.PatchOfValues", Values: values }]
+    };
+    if (!discrete) obj.UOM = "Euc";
+    return obj;
+  });
+  req.setBody(body);
+}
+
+body:json {
+  []
+}
+
+docs {
+  Declares one RESQML 2.0.1 property (Discrete for integer arrays, Continuous
+  for float arrays) per array written by this folder, all on the seeded
+  PointSetRepresentation and HDF proxy. Also mints the `*_array_path_encoded`
+  variables used by the URLs below. The body is built in the pre-request
+  script from a table of (prefix, path, type) so the folder has a single
+  source of truth for the test arrays.
+}
+
+tests {
+  test("status is 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+
+  test("store accepted the five properties", function () {
+    const body = res.getBody();
+    expect(body === true || (Array.isArray(body) && body.every(b => b === true))).to.equal(true);
+  });
+}

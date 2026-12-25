@@ -1,0 +1,47 @@
+meta {
+  name: D85 Drogon Update Dataspace Custom Data
+  type: http
+  seq: 85
+}
+
+patch {
+  url: {{host}}/dataspaces/{{drogonDataspaceId}}/info
+  body: json
+  auth: none
+}
+
+headers {
+  data-partition-id: {{data-partition-id}}
+  Authorization: Bearer {{access_token}}
+  Content-Type: application/json
+}
+
+body:json {
+  {
+    "CustomData": { "brunoStage": "custom-data-merge" }
+  }
+}
+
+docs {
+  Merges one custom data entry into the Drogon dataspace with
+  DataspaceOSDU.PutDataspaceInfo (default merge, no ?override) and checks the
+  answered dataspace info carries it. A store without DataspaceOSDU answers 501.
+}
+
+tests {
+  if (res.getStatus() === 501) {
+    test("store without DataspaceOSDU: 501", function () {
+      expect(res.getStatus()).to.equal(501);
+    });
+  } else {
+    test("status is 200", function () {
+      expect(res.getStatus()).to.equal(200);
+    });
+    test("answers the updated dataspace info with the merged entry", function () {
+      const body = res.getBody();
+      expect(body.uri).to.be.a("string");
+      expect(body.customData).to.be.an("object");
+      expect(body.customData.brunoStage).to.equal("custom-data-merge");
+    });
+  }
+}

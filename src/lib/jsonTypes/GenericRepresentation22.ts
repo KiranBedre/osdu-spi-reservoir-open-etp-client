@@ -1,6 +1,10 @@
 import * as resqml22 from "../mlTypes/xmlns/www.energistics.org/energyml/resqmlv22/resqmlv2";
 import type { SimpleJson } from "../mlTypes/XmlJsonUtil";
-import { EtpUri, IResqmlDataObject, ResqmlClient } from "../client/ResqmlClient";
+import {
+  EtpUri,
+  IResqmlDataObject,
+  ResqmlClient
+} from "../client/ResqmlClient";
 
 import { getKind, getKindOrFallback } from "./MilestoneKinds";
 import { OSDUContext } from "./OsduContext";
@@ -19,7 +23,8 @@ export class GenericRepresentation22OSDU
   extends ResqmlWorkProductComponent<
     SimpleJson<resqml22.AbstractSurfaceRepresentation>
   >
-  implements GenericRepresentation {
+  implements GenericRepresentation
+{
   public data: Data = {};
   public meta?: FrameOfReferenceMetaDataItem[];
 
@@ -33,9 +38,9 @@ export class GenericRepresentation22OSDU
   private elementCount(xml: SimpleJson<resqml22.AbstractRepresentation>):
     | undefined
     | {
-      Count: number;
-      IndexableElementID: string; //this.reference("IndexableElement", "cells")
-    }[] {
+        Count: number;
+        IndexableElementID: string; //this.reference("IndexableElement", "cells")
+      }[] {
     if (this.__context === undefined) {
       return undefined;
     }
@@ -118,59 +123,39 @@ export class GenericRepresentation22OSDU
       });
       return NodeCount
         ? [
-          {
-            Count: NodeCount,
-            IndexableElementID:
-              context.addReferenceData("IndexableElement", "nodes") || ""
-          }
-        ]
+            {
+              Count: NodeCount,
+              IndexableElementID:
+                context.addReferenceData("IndexableElement", "nodes") || ""
+            }
+          ]
         : undefined;
     } else if (xml.$type === "resqml22.PolylineRepresentation") {
       const line = xml as any;
       const geom = line.NodePatchGeometry || line.NodePatch?.Geometry;
-      if (!geom?.Points) return undefined;
+      if (!geom?.Points) {
+        return undefined;
+      }
       const arr = this.arrayInfos(geom.Points);
       const NodeCount = arr.rowCount ? arr.rowCount / 3 : undefined;
       const Count =
         line.IsClosed || NodeCount === undefined ? NodeCount : NodeCount - 1;
       return NodeCount && Count
         ? [
-          {
-            Count: NodeCount,
-            IndexableElementID:
-              context.addReferenceData("IndexableElement", "nodes") || ""
-          },
-          {
-            Count,
-            IndexableElementID:
-              context.addReferenceData("IndexableElement", "edges") || ""
-          }
-        ]
+            {
+              Count: NodeCount,
+              IndexableElementID:
+                context.addReferenceData("IndexableElement", "nodes") || ""
+            },
+            {
+              Count,
+              IndexableElementID:
+                context.addReferenceData("IndexableElement", "edges") || ""
+            }
+          ]
         : undefined;
     }
     return undefined;
-  }
-
-  /**
-   * Map RESQML representation type to OSDU representation type
-   * @param str
-   * @returns
-   */
-  private mapRepresentationType(type: string | undefined): string {
-    switch (type) {
-      case "Grid2dRepresentation":
-        return "Regular2DGrid";
-      case "TriangulatedSetRepresentation":
-        return "TriangulatedSurface";
-      case "PolylineSetRepresentation":
-        return "PolylineSet";
-      case "PointSetRepresentation":
-        return "PointSet";
-      case "PolylineRepresentation":
-        return "Polyline";
-      default:
-        return type?.replace("Representation", "") || "";
-    }
   }
 
   public async initData(
@@ -208,20 +193,20 @@ export class GenericRepresentation22OSDU
       LocalModelCompoundCrsID:
         geometries.length > 0 && geometries[0]?.LocalCrs
           ? await GenericRepresentation22OSDU.dorToSrn(
-            ReservoirDMSUrl,
-            geometries[0].LocalCrs,
-            client,
-            context
-          )
+              ReservoirDMSUrl,
+              geometries[0].LocalCrs,
+              client,
+              context
+            )
           : undefined,
       RealizationIndex: undefined,
       Role: context.addReferenceData(
         "RepresentationRole",
         this.capitalize(Role)
       ),
-      Type: context.addReferenceData(
-        "RepresentationType",
-        this.mapRepresentationType(repType)
+      Type: ResqmlWorkProductComponent.resqmlRepTypeToOsduRepType(
+        xml.$type,
+        context
       ),
       TimeSeries: undefined, //{ TimeIndex: 0, TimeSeriesID: "" },
 
@@ -231,7 +216,11 @@ export class GenericRepresentation22OSDU
     // Enrich Name: prefix with InterpretationName (feature/horizon/fault)
     // when the Citation.Title is just a workflow step name.
     const interpName = this.data.InterpretationName;
-    if (interpName && this.data.Name && !this.data.Name.startsWith(interpName)) {
+    if (
+      interpName &&
+      this.data.Name &&
+      !this.data.Name.startsWith(interpName)
+    ) {
       this.data.Name = `${interpName} \u2014 ${this.data.Name}`;
     }
 
@@ -269,7 +258,9 @@ export class GenericRepresentation22OSDU
           lattice = geo.Points;
         } else if (geo?.Points?.$type === "resqml22.Point3dZValueArray") {
           const zArr = geo.Points as any;
-          if (zArr.SupportingGeometry?.$type === "resqml22.Point3dLatticeArray") {
+          if (
+            zArr.SupportingGeometry?.$type === "resqml22.Point3dLatticeArray"
+          ) {
             lattice = zArr.SupportingGeometry;
           }
         }
@@ -319,17 +310,14 @@ export class GenericRepresentation22OSDU
               [minX, minY]
             ];
 
-            const {
-              SpatialPoint,
-              SpatialArea,
-              FrameOfReferenceCRS
-            } = await GenericRepresentation22OSDU.createSpatialInfoFrom2dPoints(
-              client,
-              dataspaceUri.uri,
-              bboxRing,
-              crsObj as any,
-              context
-            );
+            const { SpatialPoint, SpatialArea, FrameOfReferenceCRS } =
+              await GenericRepresentation22OSDU.createSpatialInfoFrom2dPoints(
+                client,
+                dataspaceUri.uri,
+                bboxRing,
+                crsObj as any,
+                context
+              );
 
             this.data.SpatialPoint = SpatialPoint;
             this.data.SpatialArea = SpatialArea;
@@ -411,18 +399,29 @@ export const GenericRepresentation22ToOsduKind = (
   return getKindOrFallback("GenericRepresentation");
 };
 
+import { SeismicFault22OSDU } from "./SeismicFault22";
+
 export const GenericRepresentation22Manifest = async (
   uri: string,
   xml: SimpleJson<resqml22.AbstractSurfaceRepresentation>,
   context: OSDUContext,
   client: ResqmlClient
-): Promise<GenericRepresentation22OSDU | StructureMap22OSDU | HorizonControlPoints22OSDU> => {
+): Promise<
+  GenericRepresentation22OSDU | StructureMap22OSDU | HorizonControlPoints22OSDU
+> => {
   const kind = GenericRepresentation22ToOsduKind(xml);
+  if (kind === getKind("SeismicFault")) {
+    return new SeismicFault22OSDU(xml, context).initData(uri, xml, client);
+  }
   if (kind === getKind("HorizonControlPoints")) {
     return HorizonControlPoints22Manifest(uri, xml, context, client);
   }
   if (kind === getKind("StructureMap")) {
     return StructureMapSurface22Manifest(uri, xml, context, client);
   }
-  return new GenericRepresentation22OSDU(xml, context).initData(uri, xml, client);
+  return new GenericRepresentation22OSDU(xml, context).initData(
+    uri,
+    xml,
+    client
+  );
 };

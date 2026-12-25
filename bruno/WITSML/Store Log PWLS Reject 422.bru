@@ -1,0 +1,41 @@
+meta {
+  name: Store Log PWLS Reject 422
+  type: http
+  seq: 4
+}
+
+put {
+  url: {{host}}/dataspaces/{{testDataspaceId}}/import/witsml
+  body: json
+  auth: none
+}
+
+headers {
+  data-partition-id: {{data-partition-id}}
+  Authorization: Bearer {{access_token}}
+}
+
+docs {
+  `pwlsValidation: reject` answers 422 listing the unknown mnemonic(s) and writes
+  nothing. The guard runs before any ETP session is opened, so the outcome does
+  not depend on the dataspace state.
+}
+
+body:json {
+  {
+    "dataspace": "{{testDataspaceIdRaw}}",
+    "pwlsValidation": "reject",
+    "xml": "<Log xmlns=\"http://www.energistics.org/energyml/data/witsmlv2\" uuid=\"00000000-0000-0000-0000-0000000000c1\"><Citation><Title>Bruno PWLS Reject Log</Title><Originator>Bruno</Originator><Creation>2026-07-10T00:00:00Z</Creation><Format>Reservoir DDMS Bruno</Format></Citation><ChannelSet uuid=\"00000000-0000-0000-0000-0000000000c2\"><Citation><Title>Bruno PWLS Reject Set</Title><Originator>Bruno</Originator><Creation>2026-07-10T00:00:00Z</Creation><Format>Reservoir DDMS Bruno</Format></Citation><Index><Mnemonic>MD</Mnemonic><Uom>m</Uom></Index><Channel uuid=\"00000000-0000-0000-0000-0000000000c3\"><Citation><Title>ZZBRUNO</Title><Originator>Bruno</Originator><Creation>2026-07-10T00:00:00Z</Creation><Format>Reservoir DDMS Bruno</Format></Citation><Mnemonic>ZZBRUNO</Mnemonic><Uom>m</Uom></Channel></ChannelSet></Log>"
+  }
+}
+
+tests {
+  test("status is 422", function () {
+    expect(res.getStatus()).to.equal(422);
+  });
+  test("unknown mnemonic listed", function () {
+    const b = res.getBody();
+    expect(b.unknownMnemonics).to.include("ZZBRUNO");
+    expect(b.results).to.be.an("array");
+  });
+}

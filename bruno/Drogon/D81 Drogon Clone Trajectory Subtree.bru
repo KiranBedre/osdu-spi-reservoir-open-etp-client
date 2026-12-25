@@ -1,0 +1,54 @@
+meta {
+  name: D81 Drogon Clone Trajectory Subtree
+  type: http
+  seq: 81
+}
+
+post {
+  url: {{host}}/dataspaces/{{drogonDataspaceId}}/resources/resqml20.obj_WellboreTrajectoryRepresentation/{{drogonTrajectoryGuid}}/clone
+  body: json
+  auth: none
+}
+
+headers {
+  data-partition-id: {{data-partition-id}}
+  Authorization: Bearer {{access_token}}
+  Content-Type: application/json
+}
+
+body:json {
+  {
+    "sourcesDepth": 1
+  }
+}
+
+docs {
+  Drogon lifecycle (clone). POST .../resources/{type}/{guid}/clone duplicates the
+  trajectory *by value* together with its depth-1 sources (the frame
+  representation and the import Activity that reference it) inside the same
+  dataspace - open-etp-server StoreOSDU.CopyDataObjectsByValue (ETP 2404).
+  Every copy gets a new UUID; the response lists the new URIs. A store that does
+  not serve 2404 answers 501.
+}
+
+tests {
+  test("status is 201", function () {
+    expect(res.getStatus()).to.equal(201);
+  });
+
+  test("returns the new URIs: a trajectory copy with a new uuid plus its sources", function () {
+    const body = res.getBody();
+    expect(body).to.be.an("array").with.length.greaterThan(1);
+    const ds = decodeURIComponent(bru.getVar("drogonDataspaceId") || bru.getEnvVar("drogonDataspaceId"));
+    body.forEach(function (u) {
+      expect(u).to.match(/^eml:\/\/\/dataspace\('[^']+'\)\/[a-z0-9]+\.obj_[A-Za-z0-9]+\([0-9a-f-]{36}\)$/);
+      expect(u).to.include("dataspace('" + ds + "')");
+    });
+    const trajs = body.filter(function (u) { return u.indexOf("obj_WellboreTrajectoryRepresentation(") >= 0; });
+    expect(trajs).to.have.length(1);
+    const newGuid = trajs[0].match(/\(([0-9a-f-]{36})\)$/)[1];
+    expect(newGuid).to.not.equal(bru.getVar("drogonTrajectoryGuid"));
+    bru.setVar("drogonClonedTrajectoryGuid", newGuid);
+    bru.setVar("drogonClonedCount", String(body.length));
+  });
+}

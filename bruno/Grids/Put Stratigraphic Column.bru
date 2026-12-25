@@ -1,0 +1,181 @@
+meta {
+  name: Put Stratigraphic Column
+  type: http
+  seq: 4
+}
+
+put {
+  url: {{host}}/dataspaces/{{testDataspaceId}}/resources
+  body: json
+  auth: none
+}
+
+headers {
+  data-partition-id: {{data-partition-id}}
+  Authorization: Bearer {{access_token}}
+}
+
+script:pre-request {
+  function uuid() {
+    return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function(c) {
+      var r = Math.random() * 16 | 0;
+      var v = c === 'x' ? r : (r & 0x3 | 0x8);
+      return v.toString(16);
+    });
+  }
+  ["gridsRankUuid", "gridsColFeatureUuid", "gridsColumnUuid", "gridsZoneFeat0Uuid", "gridsZoneInt0Uuid", "gridsZoneFeat1Uuid", "gridsZoneInt1Uuid"].forEach(function (k) { bru.setVar(k, uuid()); });
+  req.setBody(
+  [
+    {
+      "$type": "resqml20.obj_OrganizationFeature",
+      "Uuid": bru.getVar("gridsColFeatureUuid"),
+      "SchemaVersion": "2.0.0.20140822",
+      "Citation": {
+        "Title": "Bruno zonation",
+        "Originator": "rddms-sdk",
+        "Creation": "2026-11-23T11:35:35.773Z",
+        "Format": "rddms-sdk"
+      },
+      "OrganizationKind": "stratigraphic"
+    },
+    {
+      "$type": "resqml20.obj_StratigraphicUnitFeature",
+      "Uuid": bru.getVar("gridsZoneFeat0Uuid"),
+      "SchemaVersion": "2.0.0.20140822",
+      "Citation": {
+        "Title": "Upper",
+        "Originator": "rddms-sdk",
+        "Creation": "2026-11-23T11:35:35.773Z",
+        "Format": "rddms-sdk"
+      }
+    },
+    {
+      "$type": "resqml20.obj_StratigraphicUnitInterpretation",
+      "Uuid": bru.getVar("gridsZoneInt0Uuid"),
+      "SchemaVersion": "2.0.0.20140822",
+      "Citation": {
+        "Title": "Upper",
+        "Originator": "rddms-sdk",
+        "Creation": "2026-11-23T11:35:35.773Z",
+        "Format": "rddms-sdk"
+      },
+      "Domain": "depth",
+      "InterpretedFeature": {
+        "$type": "eml20.DataObjectReference",
+        "ContentType": "application/x-resqml+xml;version=2.0;type=obj_StratigraphicUnitFeature",
+        "Title": "Upper",
+        "UUID": bru.getVar("gridsZoneFeat0Uuid")
+      }
+    },
+    {
+      "$type": "resqml20.obj_StratigraphicUnitFeature",
+      "Uuid": bru.getVar("gridsZoneFeat1Uuid"),
+      "SchemaVersion": "2.0.0.20140822",
+      "Citation": {
+        "Title": "Lower",
+        "Originator": "rddms-sdk",
+        "Creation": "2026-11-23T11:35:35.773Z",
+        "Format": "rddms-sdk"
+      }
+    },
+    {
+      "$type": "resqml20.obj_StratigraphicUnitInterpretation",
+      "Uuid": bru.getVar("gridsZoneInt1Uuid"),
+      "SchemaVersion": "2.0.0.20140822",
+      "Citation": {
+        "Title": "Lower",
+        "Originator": "rddms-sdk",
+        "Creation": "2026-11-23T11:35:35.773Z",
+        "Format": "rddms-sdk"
+      },
+      "Domain": "depth",
+      "InterpretedFeature": {
+        "$type": "eml20.DataObjectReference",
+        "ContentType": "application/x-resqml+xml;version=2.0;type=obj_StratigraphicUnitFeature",
+        "Title": "Lower",
+        "UUID": bru.getVar("gridsZoneFeat1Uuid")
+      }
+    },
+    {
+      "$type": "resqml20.obj_StratigraphicColumnRankInterpretation",
+      "Uuid": bru.getVar("gridsRankUuid"),
+      "SchemaVersion": "2.0.0.20140822",
+      "Citation": {
+        "Title": "Bruno zonation",
+        "Originator": "rddms-sdk",
+        "Creation": "2026-11-23T11:35:35.773Z",
+        "Format": "rddms-sdk"
+      },
+      "Domain": "depth",
+      "InterpretedFeature": {
+        "$type": "eml20.DataObjectReference",
+        "ContentType": "application/x-resqml+xml;version=2.0;type=obj_OrganizationFeature",
+        "Title": "Bruno zonation",
+        "UUID": bru.getVar("gridsColFeatureUuid")
+      },
+      "OrderingCriteria": "age",
+      "Index": 0,
+      "StratigraphicUnits": [
+        {
+          "$type": "resqml20.StratigraphicUnitInterpretationIndex",
+          "Index": 0,
+          "Unit": {
+            "$type": "eml20.DataObjectReference",
+            "ContentType": "application/x-resqml+xml;version=2.0;type=obj_StratigraphicUnitInterpretation",
+            "Title": "Upper",
+            "UUID": bru.getVar("gridsZoneInt0Uuid")
+          }
+        },
+        {
+          "$type": "resqml20.StratigraphicUnitInterpretationIndex",
+          "Index": 1,
+          "Unit": {
+            "$type": "eml20.DataObjectReference",
+            "ContentType": "application/x-resqml+xml;version=2.0;type=obj_StratigraphicUnitInterpretation",
+            "Title": "Lower",
+            "UUID": bru.getVar("gridsZoneInt1Uuid")
+          }
+        }
+      ]
+    },
+    {
+      "$type": "resqml20.obj_StratigraphicColumn",
+      "Uuid": bru.getVar("gridsColumnUuid"),
+      "SchemaVersion": "2.0.0.20140822",
+      "Citation": {
+        "Title": "Bruno zonation",
+        "Originator": "rddms-sdk",
+        "Creation": "2026-11-23T11:35:35.773Z",
+        "Format": "rddms-sdk"
+      },
+      "Ranks": [
+        {
+          "$type": "eml20.DataObjectReference",
+          "ContentType": "application/x-resqml+xml;version=2.0;type=obj_StratigraphicColumnRankInterpretation",
+          "Title": "Bruno zonation",
+          "UUID": bru.getVar("gridsRankUuid")
+        }
+      ]
+    }
+  ]
+  );
+}
+
+docs {
+  Seeds the zonation graph (OrganizationFeature, 2x StratigraphicUnitFeature +
+  Interpretation, StratigraphicColumnRankInterpretation, StratigraphicColumn)
+  referenced later by Put Interval Stratigraphic Units. The body is the verbatim
+  `buildStratigraphicColumn({zones: [Upper, Lower]})` output written through the
+  generic PUT /resources; the convenience `PUT /reservoir/zones` lane was
+  removed in M28 (never shipped in M27).
+}
+
+tests {
+  test("status is 200 or 201", function () {
+    expect(res.getStatus()).to.be.oneOf([200, 201]);
+  });
+
+  test("store accepted the objects (body is true)", function () {
+    expect(res.getBody()).to.equal(true);
+  });
+}

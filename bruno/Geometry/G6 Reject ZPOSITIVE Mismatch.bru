@@ -1,0 +1,42 @@
+meta {
+  name: G6 Reject ZPOSITIVE Mismatch
+  type: http
+  seq: 6
+}
+
+put {
+  url: {{host}}/dataspaces/{{testDataspaceId}}/import/surface
+  body: json
+  auth: none
+}
+
+headers {
+  data-partition-id: {{data-partition-id}}
+  Authorization: Bearer {{access_token}}
+}
+
+body:json {
+  {
+    "crs": { "uuid": "{{geomCrsUuid}}" },
+    "format": "gocad",
+    "text": "GOCAD TSurf 1\nHEADER {\nname: wrong convention\n}\nGOCAD_ORIGINAL_COORDINATE_SYSTEM\nNAME Default\nAXIS_NAME \"X\" \"Y\" \"Z\"\nAXIS_UNIT \"m\" \"m\" \"m\"\nZPOSITIVE Elevation\nEND_ORIGINAL_COORDINATE_SYSTEM\nTFACE\nVRTX 1 0 0 -100\nVRTX 2 1 0 -100\nVRTX 3 0 1 -100\nTRGL 1 2 3\nEND\n"
+  }
+}
+
+docs {
+  The file declares ZPOSITIVE Elevation but the CRS has ZIncreasingDownward=true:
+  the lane must answer 400 and write nothing (never flip the sign or mint a CRS
+  from the header).
+}
+
+tests {
+  test("status is 400", function () {
+    expect(res.getStatus()).to.equal(400);
+  });
+
+  test("names the Z convention conflict", function () {
+    const text = JSON.stringify(res.getBody());
+    expect(text).to.include("elevation");
+    expect(text).to.include("ZIncreasingDownward");
+  });
+}

@@ -1,0 +1,28 @@
+meta {
+  name: A18 Read Back Subarray
+  type: http
+  seq: 18
+}
+
+get {
+  url: {{host}}/dataspaces/{{testDataspaceId}}/resources/eml20.obj_EpcExternalPartReference/{{ext_guid}}/arrays/{{i32_array_path_encoded}}
+  body: none
+  auth: none
+}
+
+headers {
+  data-partition-id: {{data-partition-id}}
+  Authorization: Bearer {{access_token}}
+}
+
+tests {
+  test("status is 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+
+  test("only the second row changed (10,20,30 kept; 70,80,90 written)", function () {
+    const body = res.getBody();
+    expect(body.data.dimensions.map(Number)).to.deep.equal([2, 3]);
+    expect(body.data.data.map(Number)).to.deep.equal([10, 20, 30, 70, 80, 90]);
+  });
+}

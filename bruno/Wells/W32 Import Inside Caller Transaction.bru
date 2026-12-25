@@ -1,0 +1,43 @@
+meta {
+  name: W32 Import Inside Caller Transaction
+  type: http
+  seq: 32
+}
+
+put {
+  url: {{host}}/dataspaces/{{wellsDataspaceId}}/import/logs?transactionId={{wdmsTxId}}
+  body: json
+  auth: none
+}
+
+headers {
+  data-partition-id: {{data-partition-id}}
+  Authorization: Bearer {{access_token}}
+}
+
+body:json {
+  {
+    "id": "osdu:work-product-component--WellLog:SYNTH-LOG-Z"
+  }
+}
+
+docs {
+  Non-functional: ?transactionId joins the caller's transaction instead of auto-
+  committing. SYNTH-LOG-Z belongs to a second wellbore of the same well
+  (SYNTH-1-C), so the import writes a NEW Wellbore + ChannelSet on the
+  transaction; W33 aborts it and W34 proves neither landed.
+}
+
+tests {
+  test("status is 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+
+  test("import ran on the caller transaction and created the second wellbore", function () {
+    const b = res.getBody();
+    expect(b.wellUuid).to.equal("d28bbf79-bd17-596a-a7ad-cf42e176435f");
+    expect(b.wellboreUuid).to.not.equal("66d11b1c-baae-5369-ab19-c8c78ce327b2");
+    expect(b.source.wellboreId).to.equal("osdu:master-data--Wellbore:SYNTH-1-C");
+    expect(b.objectsStored).to.equal(3);
+  });
+}

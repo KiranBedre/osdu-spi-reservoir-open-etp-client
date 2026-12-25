@@ -1,0 +1,34 @@
+meta {
+  name: W15 GR Array Reflects Version 1
+  type: http
+  seq: 15
+}
+
+get {
+  url: {{host}}/dataspaces/{{wellsDataspaceId}}/resources/witsml21.ChannelSet/9629c69f-47f0-533d-941e-93728dabf5de/arrays/{{wdmsGrArrayPath}}
+  body: none
+  auth: none
+}
+
+headers {
+  data-partition-id: {{data-partition-id}}
+  Authorization: Bearer {{access_token}}
+}
+
+docs {
+  T-W2.2 bulk oracle. After the v1 import GR[7] is the v1 value (not the 999.5
+  of v2): the bulk was read from the pinned version, not from latest.
+}
+
+tests {
+  test("status is 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+
+  test("GR row 7 is the v1 value", function () {
+    const data = res.getBody().data.data;
+    expect(data.length).to.equal(50);
+    expect(data[7]).to.not.equal(999.5);
+    bru.setVar("wdmsGrV1Row7", data[7]);
+  });
+}

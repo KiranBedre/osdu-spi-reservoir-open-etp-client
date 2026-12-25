@@ -1,0 +1,51 @@
+meta {
+  name: D1 Reject Invalid Citation Creation
+  type: http
+  seq: 1
+}
+
+put {
+  url: {{host}}/dataspaces/{{testDataspaceId}}/resources
+  body: json
+  auth: none
+}
+
+headers {
+  data-partition-id: {{data-partition-id}}
+  Authorization: Bearer {{access_token}}
+}
+
+body:json {
+  [
+    {
+      "$type": "resqml20.obj_TriangulatedSetRepresentation",
+      "SchemaVersion": "2.0",
+      "Uuid": "4d1a6c0e-0d1b-4b7e-9c3a-5f2e8a7b0001",
+      "Citation": {
+        "Title": "Bruno invalid creation",
+        "Originator": "Bruno Collection",
+        "Creation": "yesterday",
+        "Format": "Reservoir DDMS Bruno"
+      }
+    }
+  ]
+}
+
+docs {
+  A Citation/Creation that is not a date-time is refused with 400. On the
+  JSON route the client's Json2Xml validation fires first (field-qualified
+  message); the store's own diagnostic for the same fault (open-etp-server
+  !617, EINVALID_OBJECT) is covered by TestProtocolsIntegration over raw XML.
+}
+
+tests {
+  test("status is 400", function () {
+    expect(res.getStatus()).to.equal(400);
+  });
+
+  test("description names the field, the invalid value and the expected format", function () {
+    const d = res.getBody().description;
+    expect(d).to.be.a("string");
+    expect(d).to.match(/^Invalid date value for field 'eml20:Creation': 'yesterday'\. Expected XSD dateTime format \(e\.g\. [0-9T:Z-]+\)\.$/);
+  });
+}

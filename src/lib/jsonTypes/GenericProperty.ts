@@ -7,6 +7,8 @@ import { IDataSubarray } from "../common/EtpTypes";
 import { OSDUContext } from "./OsduContext";
 import {
   ResqmlWorkProductComponent,
+  collectRealizationIndices,
+  resolveDoubleArrayRef,
   visitDoubleValues,
   visitIntegerValues
 } from "./WorkProductComponent";
@@ -18,14 +20,83 @@ import {
 } from "./Generated/work-product-component/GenericProperty.1.2.0";
 import { GenericRepresentation } from "./Generated/work-product-component/GenericRepresentation.1.2.0";
 import { getPropertyTypeIDFromResqmlAlias } from "./PropertyTypes";
+import logging from "../common/Logging";
+
+const logger = logging.getLogger("EtpClient");
 
 export class GenericPropertyOSDU
   extends ResqmlWorkProductComponent<
     SimpleJson<resqml20.AbstractValuesProperty>
   >
-  implements GenericProperty {
+  implements GenericProperty
+{
   public data: Data = {};
   public meta?: FrameOfReferenceMetaDataItem[];
+
+  /**
+   * U6 - realisation-index join key.
+   *
+   * Collect the realisation-index set for a property as a single `number[]`,
+   * unioning the RESQML scalar `RealizationIndex` (2.0.1 / 2.2 / 3.0.0) with any
+   * INLINE `RealizationIndices` array (IntegerConstant / IntegerRange /
+   * IntegerLattice - the legacy 2.0.1 / 2.2 multi-realisation form). HDF5-backed
+   * or multi-dimensional index arrays are not expanded (they are never used for
+   * realisation membership); such a case sets `unresolved` so the caller can warn.
+   */
+  private static realizationIndexSet(
+    xml: SimpleJson<resqml20.AbstractValuesProperty>
+  ): { indices: number[] | undefined; unresolved: boolean } {
+    return collectRealizationIndices(xml);
+  }
+
+  /**
+   * Try to obtain the property's statistics from the store instead of
+   * downloading the array. Restricted to the single-patch, server-backed
+   * continuous case (NaN-null semantics, which matches the store's NaN
+   * skipping); returns undefined for inline / multi-patch arrays or when the
+   * connected store does not support the STATS extension, so the caller falls
+   * back to the client-side reduction.
+   */
+  private async tryServerContinuousStats(
+    dataspaceUri: string,
+    patches: { Values: Parameters<typeof resolveDoubleArrayRef>[1] }[],
+    client: ResqmlClient
+  ): Promise<
+    | {
+      MinValue: number | undefined;
+      MaxValue: number | undefined;
+      MeanValue: number | undefined;
+      StdDeviation: number | undefined;
+      ValueCount: number | undefined;
+    }
+    | undefined
+  > {
+    if (!patches || patches.length !== 1) {
+      return undefined;
+    }
+    if (typeof client.getDataArrayStats !== "function") {
+      return undefined;
+    }
+    const ref = resolveDoubleArrayRef(dataspaceUri, patches[0].Values);
+    if (!ref) {
+      return undefined;
+    }
+    try {
+      const s = await client.getDataArrayStats(ref.uri, ref.pathInResource);
+      if (!s || !s.valid) {
+        return undefined;
+      }
+      return {
+        MinValue: s.minimum,
+        MaxValue: s.maximum,
+        MeanValue: s.mean,
+        StdDeviation: s.stddev,
+        ValueCount: s.count
+      };
+    } catch {
+      return undefined;
+    }
+  }
 
   private async computeStats(
     ReservoirDMSUrl: string,
@@ -76,7 +147,21 @@ export class GenericPropertyOSDU
     };
 
     if (continuous !== undefined) {
-      for await (const patch of xml.PatchOfValues) {
+      const patches = xml.PatchOfValues as {
+        Values: Parameters<typeof resolveDoubleArrayRef>[1];
+      }[];
+      // Fast path: let the store fold a single server-backed array into its
+      // summary (no bulk transfer). Falls back to the client reduction below
+      // for inline / multi-patch arrays or stores without the STATS extension.
+      const serverStats = await this.tryServerContinuousStats(
+        dataspaceUri.uri,
+        patches,
+        client
+      );
+      if (serverStats !== undefined) {
+        return serverStats;
+      }
+      for await (const patch of patches) {
         await visitDoubleValues(
           dataspaceUri.uri,
           patch.Values,
@@ -206,10 +291,24 @@ export class GenericPropertyOSDU
 
     const facetIDs = xml.Facet
       ? xml.Facet.filter((f: any) => f.Facet && f.Value).map((f: any) => ({
-        FacetRoleID: context.addReferenceData("PropertyKindFacet", f.Value) as string,
-        FacetTypeID: context.addReferenceData("FacetType", f.Facet) as string
-      }))
+          FacetRoleID: context.addReferenceData(
+            "PropertyKindFacet",
+            f.Value
+          ) as string,
+          FacetTypeID: context.addReferenceData("FacetType", f.Facet) as string
+        }))
       : undefined;
+
+    const realization = collectRealizationIndices(xml);
+    if (realization.unresolved) {
+      logger.warn(
+        `[U6] ${xml.$type}${
+          (xml as { uuid?: string }).uuid
+            ? ` ${(xml as { uuid?: string }).uuid}`
+            : ""
+        }: RealizationIndices stored in a non-inline (HDF5) or multi-dimensional array; emitted realisation-index set may be incomplete.`
+      );
+    }
 
     this.data = {
       ...(await this.AbstractCommonResources(context)),
@@ -218,27 +317,27 @@ export class GenericPropertyOSDU
       FacetIDs: facetIDs,
       PropertyType: pKind
         ? {
-          PropertyTypeID:
-            (await GenericPropertyOSDU.dorToSrn(
-              ReservoirDMSUrl,
-              pKind.LocalPropertyKind,
-              client,
-              context
-            )) ?? "",
-          Name: pKind.LocalPropertyKind.Title
-        }
+            PropertyTypeID:
+              (await GenericPropertyOSDU.dorToSrn(
+                ReservoirDMSUrl,
+                pKind.LocalPropertyKind,
+                client,
+                context
+              )) ?? "",
+            Name: pKind.LocalPropertyKind.Title
+          }
         : {
-          PropertyTypeID: context.addReferenceData(
-            "PropertyType",
-            getPropertyTypeIDFromResqmlAlias(
-              (xml.PropertyKind as SimpleJson<resqml20.StandardPropertyKind>)
-                .Kind
-            )
-          ),
-          Name: (
-            xml.PropertyKind as SimpleJson<resqml20.StandardPropertyKind>
-          ).Kind
-        },
+            PropertyTypeID: context.addReferenceData(
+              "PropertyType",
+              getPropertyTypeIDFromResqmlAlias(
+                (xml.PropertyKind as SimpleJson<resqml20.StandardPropertyKind>)
+                  .Kind
+              )
+            ),
+            Name: (
+              xml.PropertyKind as SimpleJson<resqml20.StandardPropertyKind>
+            ).Kind
+          },
       /**
        * Only populated if ValueType=="string" and the values are expected to represent record
        * ids, e.g. to a reference-data type, then this value holds the kind (optionally without
@@ -270,9 +369,7 @@ export class GenericPropertyOSDU
         "UnitOfMeasure",
         normalizeUom(continuous ? continuous.UOM : "Euc")
       ),
-      RealizationIndices: xml.RealizationIndex
-        ? [xml.RealizationIndex]
-        : undefined,
+      RealizationIndices: realization.indices,
       StdDeviation,
       TimeIndices: undefined,
       TimeSeriesID: undefined,
@@ -299,8 +396,6 @@ export class GenericPropertyOSDU
       ];
     }
 
-    await this.initGeometry(ReservoirDMSUrl, xml, client);
-
     // Add PropertyUoM convenience string (not in Generated type but used in OSDU records)
     (this.data as any).PropertyUoM = continuous
       ? normalizeUom(continuous.UOM)
@@ -310,127 +405,6 @@ export class GenericPropertyOSDU
 
     delete this.__context;
     return this;
-  }
-
-  private async initGeometry(
-    ReservoirDMSUrl: string,
-    xml: SimpleJson<resqml20.AbstractValuesProperty>,
-    client: ResqmlClient
-  ): Promise<void> {
-    const PropertyTopologyID = this.data.PropertyTopologyID;
-    if (PropertyTopologyID === undefined) {
-      return;
-    }
-    const context = this.__context;
-    if (context === undefined) {
-      return;
-    }
-    // Get the geometry form supporting representation
-    const osduRep = context.created.get(PropertyTopologyID.slice(0, -1));
-    if (osduRep === undefined) {
-      // All properties sharing a supporting representation resolve to the same
-      // geometry, so the (array reading) spatial-info computation is memoized
-      // per supporting-representation URI and reused instead of recomputed for
-      // every property. This matters for large models (e.g. Volve) where the
-      // supporting grid is converted after its hundreds of properties, so the
-      // context.created fast-path above never hits during property conversion.
-      const repKey = ResqmlWorkProductComponent.dorToUri(
-        ReservoirDMSUrl,
-        xml.SupportingRepresentation
-      );
-      let spatialPromise = context.repSpatialInfo.get(repKey);
-      if (spatialPromise === undefined) {
-        // First property to reach this supporting representation kicks off the
-        // (array reading) computation and stores the in-flight Promise, so any
-        // other property converted concurrently shares this single computation
-        // instead of starting its own array read.
-        spatialPromise = (async () => {
-          const rep = (await GenericPropertyOSDU.getObjectFromDor(
-            client,
-            ReservoirDMSUrl,
-            xml.SupportingRepresentation,
-            context
-          )) as Record<string, unknown>;
-
-          let geometry = rep["Geometry"] as SimpleJson<resqml20.PointGeometry>;
-          if (geometry === undefined) {
-            for (const p of Object.keys(rep)) {
-              if (Array.isArray(rep[p])) {
-                (rep[p] as Array<unknown>).forEach(patch => {
-                  if (patch !== undefined && typeof patch === "object") {
-                    const oPatch = patch as Record<string, unknown>;
-                    if ("Geometry" in oPatch) {
-                      const g = oPatch["Geometry"];
-                      if (g !== undefined) {
-                        geometry = g as SimpleJson<resqml20.PointGeometry>;
-                      }
-                    }
-                  }
-                });
-              } else {
-                const patch = rep[p] as Record<string, unknown>;
-                if (
-                  patch !== undefined &&
-                  typeof patch === "object" &&
-                  "Geometry" in patch
-                ) {
-                  const g = patch["Geometry"];
-                  if (g !== undefined) {
-                    geometry = g as SimpleJson<resqml20.PointGeometry>;
-                  }
-                }
-              }
-            }
-          }
-          if (geometry) {
-            const dataspaceUri = EtpUri.createDataSpaceUri(
-              new EtpUri(ReservoirDMSUrl).dataSpace
-            ).uri;
-            const { SpatialPoint, SpatialArea, FrameOfReferenceCRS } =
-              await GenericPropertyOSDU.createSpatialInfo(
-                client,
-                dataspaceUri,
-                [geometry],
-                context
-              );
-            return {
-              SpatialPoint,
-              SpatialArea,
-              meta: [FrameOfReferenceCRS]
-            };
-          }
-          // Negative cache: no geometry on this supporting representation.
-          return {};
-        })();
-        context.repSpatialInfo.set(repKey, spatialPromise);
-      }
-      const cachedSpatial = await spatialPromise;
-      if (cachedSpatial.SpatialPoint !== undefined) {
-        this.data.SpatialPoint =
-          cachedSpatial.SpatialPoint as typeof this.data.SpatialPoint;
-      }
-      if (cachedSpatial.SpatialArea !== undefined) {
-        this.data.SpatialArea =
-          cachedSpatial.SpatialArea as typeof this.data.SpatialArea;
-      }
-      if (cachedSpatial.meta !== undefined) {
-        this.meta = cachedSpatial.meta as typeof this.meta;
-      }
-    } else {
-      const rep = osduRep as GenericRepresentation;
-      const d = osduRep.data;
-      if (d !== undefined) {
-        if (d.SpatialArea !== undefined) {
-          this.data.SpatialArea = d.SpatialArea;
-        }
-        if (d.SpatialPoint !== undefined) {
-          this.data.SpatialPoint = d.SpatialPoint;
-        }
-        if (rep.meta !== undefined) {
-          this.meta = rep.meta;
-        }
-      }
-    }
   }
 }
 
