@@ -1,0 +1,91 @@
+meta {
+  name: Put Well Trajectory
+  type: http
+  seq: 4
+}
+
+put {
+  url: {{host}}/dataspaces/{{wellsDataspaceId}}/import/trajectory
+  body: json
+  auth: none
+}
+
+headers {
+  data-partition-id: {{data-partition-id}}
+  Authorization: Bearer {{access_token}}
+}
+
+script:pre-request {
+  const m = function (v) { return { "_": v, "uom": "m" }; };
+  const deg = function (v) { return { "_": v, "uom": "dega" }; };
+  function station(uid, md, incl, azi) {
+    return {
+      "Uid": uid,
+      "Md": { "MeasuredDepth": m(md) },
+      "TypeTrajStation": md === 0 ? "tie in point" : "MD INCL and AZI",
+      "Incl": deg(incl),
+      "Azi": deg(azi)
+    };
+  }
+  req.setBody({
+    "trajectory": {
+      "$type": "witsml21.Trajectory",
+      "Uuid": bru.getVar("wellsTrajectoryUuid"),
+      "SchemaVersion": "2.1",
+      "Citation": {
+        "$type": "eml23.Citation",
+        "Title": "Bruno definitive survey",
+        "Originator": "RDDMS-CI",
+        "Creation": new Date().toISOString(),
+        "Format": "rddms-sdk"
+      },
+      "Index": { "IndexKind": "measured depth", "Uom": "m", "Direction": "increasing" },
+      "MdInterval": { "MdMin": 0, "MdMax": 2500, "Uom": "m" },
+      "TrajectoryStation": [
+        station("s0", 0, 0, 0),
+        station("s1", 1200, 12.5, 45),
+        station("s2", 2500, 35, 48)
+      ],
+      "Wellbore": {
+        "$type": "eml23.DataObjectReference",
+        "Uuid": bru.getVar("wellsWellboreUuid"),
+        "QualifiedType": "witsml21.Wellbore",
+        "Title": "Bruno trajectory wellbore"
+      },
+      "AziRef": "true north"
+    },
+    "resqml": {
+      "version": "2.0.1",
+      "crsUuid": bru.getVar("seedCrsUuid"),
+      "origin": { "x": 456000, "y": 6785000, "z": 25 },
+      "originator": "RDDMS-CI"
+    }
+  });
+}
+
+docs {
+  PUT /dataspaces/{id}/import/trajectory takes a WITSML 2.1 Trajectory (the
+  industry input for a directional survey) and derives the RESQML
+  WellboreTrajectoryRepresentation, MdDatum and WellboreFeature/Interpretation
+  bridge in one transaction. Stations carry only MD/Incl/Azi here, so the
+  control points are computed by minimum curvature from `resqml.origin`.
+  Requires W01 Seed CRS (seedCrsUuid) and Put Well And Wellbore.
+}
+
+tests {
+  test("status is 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+
+  test("derived objects reported", function () {
+    const body = res.getBody();
+    expect(body.trajectoryUuid).to.equal(bru.getVar("wellsTrajectoryUuid"));
+    expect(body.uuid, "representation uuid").to.be.a("string").with.length(36);
+    expect(body.mdDatumUuid, "mdDatumUuid").to.be.a("string").with.length(36);
+    expect(body.interpretationUuid, "interpretationUuid").to.be.a("string").with.length(36);
+    expect(body.geometry).to.equal("minimum curvature");
+    expect(body.stationCount).to.equal(3);
+    expect(body.objectsStored).to.be.at.least(4);
+    expect(body.arraysStored).to.be.at.least(2);
+  });
+}

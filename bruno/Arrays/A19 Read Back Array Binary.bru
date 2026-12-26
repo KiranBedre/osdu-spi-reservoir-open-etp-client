@@ -1,0 +1,54 @@
+meta {
+  name: A19 Read Back Array Binary
+  type: http
+  seq: 19
+}
+
+get {
+  url: {{host}}/dataspaces/{{testDataspaceId}}/resources/eml20.obj_EpcExternalPartReference/{{ext_guid}}/arrays/{{bin_array_path_encoded}}?format=binary
+  body: none
+  auth: none
+}
+
+params:query {
+  format: binary
+}
+
+headers {
+  data-partition-id: {{data-partition-id}}
+  Authorization: Bearer {{access_token}}
+}
+
+docs {
+  `format=binary` streams the raw little-endian typed-array bytes as
+  `application/octet-stream`; the shape travels in the `x-array-dimensions`
+  header and the element type in `x-array-dtype` (M28) / `X-Array-Type`
+  (0.30). After the full Int8 PUT + the binary subarray PUT the 2x4 array is
+  "ABCD" + "WXYZ".
+}
+
+tests {
+  test("status is 200 with an octet-stream body", function () {
+    expect(res.getStatus()).to.equal(200);
+    expect(String(res.getHeader("content-type"))).to.include("application/octet-stream");
+  });
+
+  test("shape and element type are in the response headers", function () {
+    expect(String(res.getHeader("x-array-dimensions"))).to.equal("2,4");
+    const dtype = res.getHeader("x-array-dtype") || res.getHeader("x-array-type");
+    expect(String(dtype)).to.equal("Int8Array");
+  });
+
+  test("raw bytes are ABCD (row 1) + WXYZ (row 2)", function () {
+    const body = res.getBody();
+    const buf = Buffer.isBuffer(body)
+      ? body
+      : typeof body === "string"
+        ? Buffer.from(body, "latin1")
+        : body && body.type === "Buffer" && Array.isArray(body.data)
+          ? Buffer.from(body.data)
+          : Buffer.from(body);
+    expect(buf.length, "8 Int8 values").to.equal(8);
+    expect(Array.from(new Int8Array(buf.buffer, buf.byteOffset, 8))).to.deep.equal([65, 66, 67, 68, 87, 88, 89, 90]);
+  });
+}

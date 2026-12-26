@@ -1,0 +1,54 @@
+meta {
+  name: W10 Import Trajectory From WDMS
+  type: http
+  seq: 10
+}
+
+put {
+  url: {{host}}/dataspaces/{{wellsDataspaceId}}/import/trajectory
+  body: json
+  auth: none
+}
+
+headers {
+  data-partition-id: {{data-partition-id}}
+  Authorization: Bearer {{access_token}}
+}
+
+body:json {
+  {
+    "id": "osdu:work-product-component--WellboreTrajectory:SYNTH-TRAJ-1",
+    "resqml": { "crsUuid": "{{seedCrsUuid}}", "origin": { "x": 0, "y": 0, "z": 0 } }
+  }
+}
+
+docs {
+  T-W1.5 (UC-W1). Imports WellboreTrajectory SYNTH-TRAJ-1 (5 stations) for the
+  same wellbore (stations carry TVD/north/east offsets, so the representation
+  uses the survey positions). The Well and Wellbore already exist from W06 under
+  their uuidV5 identity, so they are reused (not duplicated, see W11) and the
+  RESQML derivation (MdDatum, WellboreInterpretation, Trajectory representation)
+  is written against the seed CRS.
+}
+
+tests {
+  test("status is 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+
+  test("trajectory identity and derivation", function () {
+    const b = res.getBody();
+    expect(b.trajectoryUuid).to.equal("b00bac99-ff88-570e-9086-fbc97ec1103e");
+    expect(b.wellUuid).to.equal("d28bbf79-bd17-596a-a7ad-cf42e176435f");
+    expect(b.wellboreUuid).to.equal("66d11b1c-baae-5369-ab19-c8c78ce327b2");
+    expect(b.stationCount).to.equal(5);
+    expect(b.geometry).to.equal("survey positions");
+    expect(b.source.id).to.equal("osdu:work-product-component--WellboreTrajectory:SYNTH-TRAJ-1");
+    expect(b.uuid).to.be.a("string");
+    expect(b.mdDatumUuid).to.be.a("string");
+    expect(b.interpretationUuid).to.be.a("string");
+    expect(b.arraysStored).to.be.above(0);
+    bru.setVar("wdmsTrajRepUuid", b.uuid);
+    bru.setVar("wdmsTrajObjects", b.objectsStored);
+  });
+}

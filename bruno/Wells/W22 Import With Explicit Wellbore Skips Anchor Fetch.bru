@@ -1,0 +1,43 @@
+meta {
+  name: W22 Import With Explicit Wellbore Skips Anchor Fetch
+  type: http
+  seq: 22
+}
+
+put {
+  url: {{host}}/dataspaces/{{wellsDataspaceId}}/import/logs
+  body: json
+  auth: none
+}
+
+headers {
+  data-partition-id: {{data-partition-id}}
+  Authorization: Bearer {{access_token}}
+}
+
+body:json {
+  {
+    "id": "osdu:work-product-component--WellLog:SYNTH-LOG-Y",
+    "wellboreUuid": "66d11b1c-baae-5369-ab19-c8c78ce327b2"
+  }
+}
+
+docs {
+  T-W1.7 (UC-W1 with wellboreUuid). The caller names the stored Wellbore; the
+  record's WellboreID matches its osdu alias (UC-W5 guard passes), so the
+  gateway writes only the ChannelSet and never asks WDMS for the wellbore / well
+  records.
+}
+
+tests {
+  test("status is 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+
+  test("only the channel set is written", function () {
+    const b = res.getBody();
+    expect(b.channelSetUuid).to.equal("6176dd5d-cb3d-59be-b841-0c8bc8a25cb4");
+    expect(b.wellboreUuid).to.equal("66d11b1c-baae-5369-ab19-c8c78ce327b2");
+    expect(b.objectsStored).to.equal(1);
+  });
+}

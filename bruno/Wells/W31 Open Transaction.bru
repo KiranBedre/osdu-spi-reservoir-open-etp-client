@@ -1,0 +1,33 @@
+meta {
+  name: W31 Open Transaction
+  type: http
+  seq: 31
+}
+
+post {
+  url: {{host}}/dataspaces/{{wellsDataspaceId}}/transactions
+  body: none
+  auth: none
+}
+
+headers {
+  data-partition-id: {{data-partition-id}}
+  Authorization: Bearer {{access_token}}
+}
+
+docs {
+  Non-functional (transaction join) setup: open a caller-owned transaction that
+  W32 joins.
+}
+
+tests {
+  test("status is 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+
+  test("transaction id returned", function () {
+    const id = res.getBody();
+    expect(id).to.be.a("string");
+    bru.setVar("wdmsTxId", id);
+  });
+}

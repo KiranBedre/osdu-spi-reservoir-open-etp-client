@@ -16,16 +16,20 @@
 import { Integer32 } from "../common/Etp12";
 
 import {
+  AuthorizationError,
   Energistics,
   IOptions,
   IResqmlDataObject,
   ResqmlClient,
+  SessionNotResumableError,
   URI
 } from "../client/ResqmlClient";
 
 import { EtpUri } from "../common/EtpUri";
+import { normalizeCollaborationHeader } from "../jsonTypes/CollaborationScope";
 
 import { createHash } from "crypto";
+import { decode } from "jsonwebtoken";
 
 import express from "express";
 
@@ -63,8 +67,7 @@ import {
   restApiMainUrl,
   restApiPort,
   restApiRoutePath,
-  restApiServerPath,
-  openApiPort
+  restApiServerPath
 } from "../common/config";
 import { ResourceGraph } from "../common/ResponseHandlers";
 import {
@@ -76,19 +79,21 @@ import {
 import { convertBigInts } from "../mlTypes/XmlJsonUtil";
 
 import { ApiProperty, ApiQueryOptions } from "@nestjs/swagger";
-import { IsUUID, Matches, MaxLength } from "class-validator";
+import { IsNumber, IsUUID, Matches, MaxLength } from "class-validator";
 
-import logging from "../common/Logging";
+import logging, { sanitizeErrorForLog } from "../common/Logging";
+export { sanitizeErrorForLog } from "../common/Logging";
 const logger = logging.getLogger("EtpClient");
 
 export { restApiMainUrl, restApiPort, restApiRoutePath };
 
-export const swaggerUIUrl = `${restApiMainUrl}:${restApiPort}${restApiRoutePath}`;
+// restApiServerPath is restApiRoutePath without its trailing slash, so the
+// composed URL never contains "//" when RDMS_REST_ROOT_PATH ends with "/".
+export const swaggerUIUrl = `${restApiMainUrl}:${restApiPort}${restApiServerPath}`;
 
-export const serverUIUrl = `${restApiMainUrl}:${openApiPort}${restApiServerPath}`;
-
-// No per-operation server override - all operations inherit the global
-// relative-path server declared via .addServer() in App.ts.
+// No per-operation server override - the document declares no `servers` at
+// all: every path key carries the absolute route (global prefix registered
+// before SwaggerModule.createDocument in App.ts).
 export const swaggerServers: any = undefined;
 
 let userInfo: string;
@@ -104,48 +109,93 @@ const computeOwnerKey = (
   dataPartitionId?: string,
   basicUserInfo?: string
 ): string => {
-  // Prefer a stable principal (JWT `sub`/`oid`/`upn`) over the raw token so a
-  // legitimate caller is not locked out of their own transaction after a token
-  // refresh. Fall back to the Basic header, then the raw token.
-  let principal = basicUserInfo ?? "";
-  if (jwt) {
-    try {
-      const parts = jwt.split(".");
-      if (parts.length === 3) {
-        const payload = JSON.parse(
-          Buffer.from(parts[1], "base64url").toString("utf-8")
-        );
-        principal =
-          payload?.sub ?? payload?.oid ?? payload?.upn ?? (principal || jwt);
-      } else if (!principal) {
-        principal = jwt;
-      }
-    } catch {
-      principal = principal || jwt;
+  let principal: string[];
+  if (!jwt) {
+    if (!basicUserInfo?.trim()) {
+      throw new UnauthorizedException({
+        description: "Transaction requires caller credentials"
+      });
     }
+    principal = ["basic", basicUserInfo.replace(/^Basic\s+/i, "")];
+  } else if (!jwt.trim()) {
+    throw new UnauthorizedException({
+      description: "Transaction requires caller credentials"
+    });
+  } else if (jwt.split(".").length !== 3) {
+    principal = ["opaque", jwt];
+  } else {
+    // Decoding is not authentication. Only compare this identity after the
+    // backend accepts OpenSession with the incoming credential.
+    const claims = decode(jwt);
+    if (
+      !claims ||
+      typeof claims === "string" ||
+      ["iss", "sub", "oid", "tid"].some(
+        name =>
+          claims[name] !== undefined &&
+          (typeof claims[name] !== "string" || !claims[name].trim())
+      ) ||
+      !claims.iss ||
+      (claims.oid !== undefined
+        ? !claims.tid
+        : !claims.sub)
+    ) {
+      throw new UnauthorizedException({
+        description: "Transaction requires valid issuer and principal claims"
+      });
+    }
+    principal =
+      claims.oid !== undefined
+        ? ["oid", claims.iss, claims.tid, claims.oid]
+        : ["sub", claims.iss, claims.sub!];
   }
-  const material = `${principal}|${dataPartitionId ?? ""}`;
+  const material = JSON.stringify([principal, dataPartitionId ?? ""]);
   return createHash("sha256").update(material).digest("hex");
 };
 
 const PING_INTERVAL_MS = 30000;
 
-const etpClients = new Map<
-  string,
-  {
-    client: ResqmlClient;
-    timeoutId: NodeJS.Timeout;
-    pingIntervalId: NodeJS.Timeout;
-    timeoutPeriod: number;
-    dataspaceUri: string;
-    ownerKey: string;
-    onDisconnect: (
-      connection?: unknown,
-      closeCode?: number,
-      closeReason?: string
-    ) => void;
-  }
->();
+// ===========================================================================
+// Transaction session resume (CoreOSDU ResumeSession)
+//
+// When the WebSocket of a transaction drops without Core.CloseSession, the
+// store keeps the session - and its open write transaction - for its
+// keep-alive duration. The gateway resumes it on a new WebSocket before
+// tombstoning the transaction (HTTP 410), so a transient network failure no
+// longer forces the caller to re-create the transaction.
+//
+//  * RDMS_ETP_RESUME_TIMEOUT_MS  time budget to resume, 0 disables (default 30000)
+// ===========================================================================
+
+const parseResumeBudget = (value: string | undefined): number => {
+  const ms = parseInt(value ?? "", 10);
+  return Number.isNaN(ms) ? 30000 : Math.max(0, ms);
+};
+const RESUME_BUDGET_MS = parseResumeBudget(
+  process.env.RDMS_ETP_RESUME_TIMEOUT_MS
+);
+const RESUME_RETRY_DELAY_MS = 1000;
+
+type TransactionEntry = {
+  client: ResqmlClient;
+  timeoutId: NodeJS.Timeout;
+  pingIntervalId: NodeJS.Timeout;
+  timeoutPeriod: number;
+  dataspaceUri: string;
+  ownerKey: string;
+  /** Latest owner token, presented again when resuming the session. */
+  jwt: string;
+  finalizing?: boolean;
+  /** Pending resume of a dropped session; resolves to its success. */
+  resuming?: Promise<boolean>;
+  onDisconnect: (
+    connection?: unknown,
+    closeCode?: number,
+    closeReason?: string
+  ) => void;
+};
+
+const etpClients = new Map<string, TransactionEntry>();
 
 // Tombstones for transactions whose underlying WebSocket session was
 // terminated. Lets subsequent API calls return a structured HTTP 410 Gone
@@ -256,6 +306,90 @@ const cleanupTransaction = (
   markTransactionTerminated(transactionId, closeCode, closeReason);
 };
 
+const resumeDelay = (ms: number) =>
+  new Promise<void>(resolve => {
+    const id = setTimeout(resolve, ms);
+    id.unref?.();
+  });
+
+/**
+ * Try to resume the dropped session of a transaction within
+ * RESUME_BUDGET_MS. Never rejects: resolves false when the store no longer
+ * keeps the session, rejects the token, or the budget is exhausted.
+ */
+const resumeTransactionSession = async (
+  transactionId: string,
+  t: TransactionEntry
+): Promise<boolean> => {
+  const deadline = Date.now() + RESUME_BUDGET_MS;
+  for (let attempt = 1; ; attempt++) {
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) {
+      return false;
+    }
+    try {
+      await t.client.resumeSession({
+        jwToken: t.jwt || undefined,
+        timeoutMs: remaining
+      });
+      logger.info("WS_SESSION_RESUMED", { transactionId, attempt });
+      return true;
+    } catch (err) {
+      logger.warn("WS_SESSION_RESUME_FAILED", {
+        transactionId,
+        attempt,
+        err: sanitizeErrorForLog(err)
+      });
+      if (
+        err instanceof SessionNotResumableError ||
+        err instanceof AuthorizationError
+      ) {
+        return false;
+      }
+    }
+    await resumeDelay(
+      Math.max(0, Math.min(RESUME_RETRY_DELAY_MS, deadline - Date.now()))
+    );
+  }
+};
+
+const startTransactionResume = (
+  transactionId: string,
+  t: TransactionEntry,
+  closeCode?: number,
+  closeReason?: string
+): void => {
+  t.resuming = resumeTransactionSession(transactionId, t).then(
+    async resumed => {
+      t.resuming = undefined;
+      if (resumed && etpClients.get(transactionId) === t) {
+        return true;
+      }
+      if (etpClients.get(transactionId) === t) {
+        cleanupTransaction(transactionId, closeCode, closeReason);
+      }
+      // Release the reconnected WebSocket (and, if resumed after the
+      // transaction went away, the server session with its transaction).
+      t.client.offDisconnect(t.onDisconnect);
+      if (t.client.isConnected()) {
+        await (resumed ? t.client.closeSession() : t.client.disconnect()).catch(
+          () => {
+            /* best effort */
+          }
+        );
+      }
+      return false;
+    }
+  );
+};
+
+/** Wait for a pending resume of the transaction session, if any. */
+const awaitTransactionResume = async (t: TransactionEntry): Promise<void> => {
+  if (t.resuming) {
+    await t.resuming;
+  }
+};
+
 /**
  * Drain all active transactions during graceful shutdown.
  * Attempts rollback on each; closes WebSocket sessions.
@@ -266,24 +400,287 @@ export const drainTransactions = async (): Promise<void> => {
   logger.info(`Draining ${ids.length} active transaction(s)...`);
   await Promise.allSettled(
     ids.map(async id => {
-      const t = etpClients.get(id);
-      if (!t) return;
-      clearTimeout(t.timeoutId);
-      clearInterval(t.pingIntervalId);
       try {
-        if (t.client.isConnected()) {
-          await t.client.rollbackTransaction(
-            EtpUri.uuidStringToByteArray(id)
-          );
-          await t.client.closeSession();
-        }
+        await finalizeTransaction(id, "rollback");
       } catch (err) {
         logger.warn(`Failed to rollback transaction ${id} during shutdown`);
       }
-      etpClients.delete(id);
     })
   );
   logger.info("All transactions drained");
+};
+
+// ===========================================================================
+// ETP session pool (P4)
+//
+// Non-transaction REST / GraphQL calls previously opened a *fresh* ETP
+// WebSocket (~1.2 s TLS + RequestSession) per request and closed it at the
+// end, so a deep graph search issuing dozens of sequential ETP calls paid the
+// cold-start cost dozens of times. This pool keeps authenticated sessions warm
+// and hands them back out to later calls made with the *same* identity.
+//
+// Safety model:
+//  * A pooled session is only ever reused for the *exact same* bearer token,
+//    data-partition and client options, so it can never cross an authorization
+//    or tenant boundary (the ETP session was authorized with that token).
+//  * Sessions are leased *exclusively* - a client is removed from the idle set
+//    while in use, so two concurrent HTTP requests never share one WebSocket
+//    (ETP request/response correlation is per-connection and not re-entrant).
+//  * Idle sessions are kept warm with a periodic ping (mirroring the
+//    transaction keep-alive) and are discarded on ping failure, disconnect,
+//    idle-TTL expiry, or max-lifetime expiry, so a stale session is never
+//    handed out; on any doubt the pool falls back to a fresh session.
+//
+// Tuning (all optional env vars):
+//  * RDMS_SESSION_POOL=false            disable pooling entirely (legacy path)
+//  * RDMS_SESSION_POOL_MAX_IDLE         max idle sessions kept warm (default 16)
+//  * RDMS_SESSION_POOL_IDLE_TTL_MS      idle eviction after ms  (default 60000)
+//  * RDMS_SESSION_POOL_MAX_LIFETIME_MS  hard max session age    (default 300000)
+// ===========================================================================
+
+const POOL_ENABLED = (process.env.RDMS_SESSION_POOL ?? "true") !== "false";
+const POOL_MAX_IDLE = Math.max(
+  0,
+  parseInt(process.env.RDMS_SESSION_POOL_MAX_IDLE ?? "16", 10) || 0
+);
+const POOL_IDLE_TTL_MS = Math.max(
+  1000,
+  parseInt(process.env.RDMS_SESSION_POOL_IDLE_TTL_MS ?? "60000", 10) || 60000
+);
+const POOL_MAX_LIFETIME_MS = Math.max(
+  1000,
+  parseInt(process.env.RDMS_SESSION_POOL_MAX_LIFETIME_MS ?? "300000", 10) ||
+  300000
+);
+
+interface PooledSession {
+  client: ResqmlClient;
+  key: string;
+  createdAt: number;
+  idleTimer?: ReturnType<typeof setTimeout>;
+  pingTimer?: ReturnType<typeof setInterval>;
+  onDisconnect: () => void;
+  /** True while a keep-alive ping is in flight (must not be leased then). */
+  pinging: boolean;
+}
+
+// Idle (available) sessions, keyed by identity. Leased sessions are not tracked
+// here - they live only on the borrowing request's stack until released.
+const idleSessions = new Map<string, PooledSession[]>();
+let idleCount = 0;
+
+/**
+ * Identity key for pooling. Includes the *exact* bearer token so a warm
+ * session is never reused across users; a refreshed token simply forms a new
+ * key and the old session idles out.
+ */
+const poolKey = (
+  jwt: string,
+  dataPartitionId?: string,
+  options?: IOptions,
+  basicUserInfo?: string,
+  targetUrl: string = etpServerUrl
+): string =>
+  `${targetUrl}\u0000${dataPartitionId ?? ""}\u0000${JSON.stringify(options ?? null)}\u0000${basicUserInfo ?? ""}\u0000${jwt}`;
+
+/** Open a brand-new authenticated ETP session (shared by pool + no-pool path). */
+const openNewClient = async (
+  jwt: string,
+  dataPartitionId?: string,
+  options?: IOptions,
+  basicUserInfo?: string,
+  targetUrl: string = etpServerUrl
+): Promise<ResqmlClient> => {
+  const c = new ResqmlClient(options);
+  await c
+    .openSession(targetUrl, jwt, dataPartitionId, basicUserInfo ?? userInfo)
+    .catch(err => {
+      // EtpError comes from a ProtocolException sent back by the ETP server
+      // (errorFromProtocolException) - its message is an application-level,
+      // sanitized string (e.g. "Partition X not found", "User has no
+      // permissions") that is safe and useful to surface. Pass it through.
+      if (isEtpError(err)) {
+        logger.error("[ETP] Failed to open session with ETP server", {
+          errorCode: err.code,
+          message: err.message
+        });
+        throw err;
+      }
+      // Non-EtpError = raw transport failure (WebSocket connect error, TLS
+      // handshake, DNS, sync throw). Those Error objects can carry nested
+      // config / url / auth / socket state, so log only sanitized primitive
+      // fields and return a generic message to the client.
+      logger.error("[ETP] Failed to open session with ETP server", {
+        err: sanitizeErrorForLog(err)
+      });
+      throw new EtpError(
+        "Failed to establish a session with the ETP server",
+        ErrorCode.EINVALID_STATE
+      );
+    });
+  return c;
+};
+
+const clearPooledTimers = (entry: PooledSession): void => {
+  if (entry.idleTimer) clearTimeout(entry.idleTimer);
+  if (entry.pingTimer) clearInterval(entry.pingTimer);
+  entry.idleTimer = undefined;
+  entry.pingTimer = undefined;
+};
+
+/** Remove an idle entry from the pool bookkeeping (does not close the socket). */
+const removeIdle = (entry: PooledSession): boolean => {
+  const list = idleSessions.get(entry.key);
+  if (!list) return false;
+  const i = list.indexOf(entry);
+  if (i < 0) return false;
+  list.splice(i, 1);
+  idleCount--;
+  if (list.length === 0) idleSessions.delete(entry.key);
+  return true;
+};
+
+/** Physically close and forget a pooled session (best effort). */
+const discardPooled = (entry: PooledSession): void => {
+  clearPooledTimers(entry);
+  entry.client.offDisconnect(entry.onDisconnect);
+  entry.client.closeSession().catch(() => {
+    /* best effort - socket may already be gone */
+  });
+};
+
+const isExpired = (entry: PooledSession): boolean =>
+  Date.now() - entry.createdAt >= POOL_MAX_LIFETIME_MS;
+
+/**
+ * Borrow a session for the given identity: reuse a warm, healthy one when
+ * available, otherwise open a fresh session. The returned client's
+ * closeSession() releases it back to the pool (see leaseWrapper) instead of
+ * tearing down the WebSocket. When pooling is disabled it degrades to the
+ * legacy behaviour (fresh session, real close).
+ */
+export const acquirePooledClient = async (
+  jwt: string,
+  dataPartitionId?: string,
+  options?: IOptions,
+  basicUserInfo?: string,
+  targetUrl: string = etpServerUrl
+): Promise<ResqmlClient> => {
+  if (!POOL_ENABLED) {
+    return openNewClient(jwt, dataPartitionId, options, basicUserInfo, targetUrl);
+  }
+  const key = poolKey(jwt, dataPartitionId, options, basicUserInfo, targetUrl);
+  const list = idleSessions.get(key);
+  // Reuse loop: pop candidates synchronously (atomic on the event loop) and
+  // hand out the first healthy one; discard any that are dead / expired / busy.
+  while (list && list.length > 0) {
+    const entry = list.pop() as PooledSession;
+    idleCount--;
+    if (list.length === 0) idleSessions.delete(key);
+    clearPooledTimers(entry);
+    if (entry.pinging || isExpired(entry) || !entry.client.isConnected()) {
+      entry.client.offDisconnect(entry.onDisconnect);
+      entry.client.closeSession().catch(() => { });
+      continue;
+    }
+    return leaseWrapper(entry);
+  }
+  // Cache miss - open a fresh session and wrap it so release re-pools it.
+  const client = await openNewClient(jwt, dataPartitionId, options, basicUserInfo, targetUrl);
+  const entry: PooledSession = {
+    client,
+    key,
+    createdAt: Date.now(),
+    onDisconnect: () => {
+      /* replaced below once `entry` exists */
+    },
+    pinging: false
+  };
+  entry.onDisconnect = () => {
+    // Socket dropped while idle -> evict and clean up its timers.
+    if (removeIdle(entry)) clearPooledTimers(entry);
+  };
+  client.onDisconnect(entry.onDisconnect);
+  return leaseWrapper(entry);
+};
+
+/** Return a leased session to the idle pool, or close it if unhealthy / full. */
+const releasePooledClient = async (entry: PooledSession): Promise<void> => {
+  if (
+    !POOL_ENABLED ||
+    idleCount >= POOL_MAX_IDLE ||
+    isExpired(entry) ||
+    !entry.client.isConnected()
+  ) {
+    discardPooled(entry);
+    return;
+  }
+  entry.idleTimer = setTimeout(() => {
+    if (removeIdle(entry)) discardPooled(entry);
+  }, POOL_IDLE_TTL_MS);
+  entry.idleTimer.unref?.();
+  entry.pingTimer = setInterval(() => {
+    if (entry.pinging) return;
+    entry.pinging = true;
+    entry.client
+      .ping()
+      .then(() => {
+        entry.pinging = false;
+      })
+      .catch(() => {
+        entry.pinging = false;
+        if (removeIdle(entry)) discardPooled(entry);
+      });
+  }, PING_INTERVAL_MS);
+  entry.pingTimer.unref?.();
+  const bucket = idleSessions.get(entry.key);
+  if (bucket) bucket.push(entry);
+  else idleSessions.set(entry.key, [entry]);
+  idleCount++;
+};
+
+/**
+ * Wrap a pooled session so that closeSession() releases it back to the pool
+ * (idempotently) instead of tearing down the WebSocket. Every other member is
+ * forwarded to the real client unchanged, so callers need no modifications.
+ */
+const leaseWrapper = (entry: PooledSession): ResqmlClient => {
+  let released = false;
+  return new Proxy(entry.client, {
+    get(target, prop, receiver) {
+      if (prop === "closeSession") {
+        return async (): Promise<void> => {
+          if (released) return;
+          released = true;
+          await releasePooledClient(entry);
+        };
+      }
+      const value = Reflect.get(target, prop, receiver);
+      return typeof value === "function" ? value.bind(target) : value;
+    }
+  }) as ResqmlClient;
+};
+
+/** Drain the idle session pool during graceful shutdown. */
+export const drainSessionPool = async (): Promise<void> => {
+  const entries: PooledSession[] = [];
+  for (const bucket of idleSessions.values()) entries.push(...bucket);
+  idleSessions.clear();
+  idleCount = 0;
+  if (entries.length === 0) return;
+  logger.info(`Draining ${entries.length} pooled session(s)...`);
+  await Promise.allSettled(
+    entries.map(async entry => {
+      clearPooledTimers(entry);
+      entry.client.offDisconnect(entry.onDisconnect);
+      try {
+        if (entry.client.isConnected()) await entry.client.closeSession();
+      } catch {
+        /* best effort */
+      }
+    })
+  );
+  logger.info("Session pool drained");
 };
 
 /**
@@ -305,6 +702,19 @@ export function sliceArray<T>(
   }
   return count !== undefined ? arr.slice(0, count) : arr;
 }
+
+/**
+ * `@IsNumber()` for numeric request-body fields whose rejection names the
+ * rule. class-validator already refuses NaN/Infinity and non-numbers, but its
+ * default text ("must be a number conforming to the specified constraints")
+ * hides which constraint failed; API clients get `<field> must be a finite
+ * number` instead, the same wording the handlers use for their own bound checks.
+ */
+export const IsFiniteNumber = (): PropertyDecorator =>
+  IsNumber(
+    { allowNaN: false, allowInfinity: false },
+    { message: ({ property }) => `${property} must be a finite number` }
+  );
 
 /**
  * Convert from bigint to Date
@@ -401,6 +811,45 @@ export interface ContextInput {
   includeSecondarySources?: boolean;
 }
 
+/** Split a request URL into its path and query-string parts. */
+export const splitRequestUrl = (req?: express.Request): [string, string] => {
+  const [path, qs = ""] = (req?.originalUrl ?? req?.url ?? "").split("?");
+  return [path, qs];
+};
+
+/** Append `Link` header values without clobbering ones already set. */
+export const appendLinkHeader = (
+  response: express.Response,
+  values: string[]
+): void => {
+  if (values.length === 0) return;
+  const existing = response.getHeader("Link");
+  const all = [...(existing ? String(existing).split(", ") : []), ...values];
+  response.setHeader("Link", all.join(", "));
+};
+
+/**
+ * Signal on the wire that a deprecated route served the request, so
+ * programmatic clients learn the replacement without reading Swagger:
+ * `Deprecation: @<unix-seconds>` (RFC 9745) and
+ * `Link: <successor>; rel="successor-version"` (RFC 8288).
+ *
+ * Every deprecated route goes through this helper so all of them announce
+ * themselves the same way; the caller only computes the successor URL.
+ */
+export const applyDeprecatedRouteHeaders = (
+  response: express.Response | undefined,
+  deprecatedAt: Date,
+  successor: string
+): void => {
+  if (!response) return;
+  response.setHeader(
+    "Deprecation",
+    `@${Math.floor(deprecatedAt.getTime() / 1000)}`
+  );
+  appendLinkHeader(response, [`<${successor}>; rel="successor-version"`]);
+};
+
 /**
  * Extract JWT token from request
  *
@@ -410,7 +859,7 @@ export interface ContextInput {
 export const extractToken = (request?: express.Request): string => {
   const authHeader = request?.headers?.authorization;
   userInfo = "";
-  if (!authHeader || authHeader.includes("Basic")) {
+  if (!authHeader || /^Basic /i.test(authHeader)) {
     userInfo = authHeader ? authHeader : "";
     return "";
   }
@@ -445,7 +894,7 @@ export const extractToken = (request?: express.Request): string => {
  */
 export const extractUserInfo = (request?: express.Request): string => {
   const authHeader = request?.headers?.authorization;
-  if (authHeader && authHeader.includes("Basic")) {
+  if (authHeader && /^Basic /i.test(authHeader)) {
     return authHeader;
   }
   return "";
@@ -468,16 +917,28 @@ export const extractDataPartitionId = (
 };
 
 /**
- * Extract x-collaboration header value from request (S4).
- * The header is an opaque JSON string forwarded to downstream OSDU services.
- *
- * @param {express.Request} [request]
- * @returns {string | undefined}
+ * Normalised `x-collaboration` header of a request (OSDU form
+ * `id=<uuid>,application=<name>`), undefined when absent, 400 when malformed.
  */
-export const extractCollaborationHeader = (
+export const extractCollaboration = (
   request?: express.Request
 ): string | undefined => {
-  return request?.header("x-collaboration");
+  try {
+    return normalizeCollaborationHeader(request?.header("x-collaboration"));
+  } catch (e) {
+    throw new BadRequestException({
+      description: e instanceof Error ? e.message : String(e)
+    });
+  }
+};
+
+/** Swagger description of the optional `x-collaboration` header. */
+export const collaborationHeaderApi = {
+  name: "x-collaboration",
+  required: false,
+  description:
+    "Optional OSDU collaboration context, `id=<uuid>,application=<name>` (a bare project uuid is accepted). Records emitted by the call are written as work-in-progress of that collaboration project; shared catalog reads (reference data, referenced master-data) are never tagged. Bind a project to the dataspace first with `POST /dataspaces/{dataspaceId}/collaboration`.",
+  schema: { type: "string", maxLength: 512, example: "id=4f9c2c7a-1b4e-5c3d-9a2b-7e6f5d4c3b2a,application=rddms" }
 };
 
 /**
@@ -538,8 +999,9 @@ export const webSocketSessionTerminatedSchema = (): {
 } => ({
   description:
     "The underlying ETP WebSocket session has been terminated by the " +
-    "ETP server. The transaction is no longer usable and must not be " +
-    "retried; clients should open a new transaction.",
+    "ETP server, or was lost and could not be resumed. The transaction is " +
+    "no longer usable and must not be retried; clients should open a new " +
+    "transaction.",
   schema: {
     type: "object",
     additionalProperties: false,
@@ -657,7 +1119,7 @@ export class OptionalParseBoolPipe
   implements PipeTransform<string | boolean, Promise<boolean | undefined>> {
   transform(value: string | boolean | undefined): Promise<boolean | undefined> {
     if (value === undefined) {
-      Promise.resolve(undefined);
+      return Promise.resolve(undefined);
     }
     return Promise.resolve(
       typeof value === "string" ? value === "true" : value
@@ -731,6 +1193,45 @@ export class OptionalParseDatePipe
 
 export const dataspaceNamePattern = /^[^/]+(\/[^/]+)?$/;
 
+/**
+ * Optional `dataspace` query parameter: comma-separated dataspace ids that
+ * scope a listing to those dataspaces only (resolved with
+ * `DataspaceOSDU.GetDataspaceInfo`, so the store authorizes just the requested
+ * dataspaces instead of every dataspace of the tenant).
+ */
+export const dataspaceIdsQueryParam: ApiQueryOptions = {
+  name: "dataspace",
+  required: false,
+  description:
+    "Comma-separated dataspace ids (e.g. `demo/drogon,demo/volve`). When present, only those dataspaces are looked up; unknown or unreadable ones are omitted.",
+  example: "demo/drogon",
+  schema: { type: "string", maxLength: 8192 }
+};
+
+/**
+ * Parse the `dataspace` CSV query parameter into dataspace URIs.
+ * @returns undefined when the parameter is absent (= list everything)
+ * @throws BadRequestException on an id that does not match {@link dataspaceNamePattern}
+ */
+export const parseDataspaceIdsToUris = (
+  csv?: string
+): string[] | undefined => {
+  if (csv === undefined || csv.trim() === "") {
+    return undefined;
+  }
+  const ids = csv
+    .split(",")
+    .map(s => s.trim())
+    .filter(s => s !== "");
+  const bad = ids.filter(id => !dataspaceNamePattern.test(id));
+  if (bad.length > 0) {
+    throw new BadRequestException(
+      `Invalid dataspace id(s): ${bad.join(", ")}`
+    );
+  }
+  return ids.map(id => EtpUri.createDataSpaceUri(id).uri);
+};
+
 /*
  * Describe parameters to find resources in a dataspace
  *
@@ -741,7 +1242,7 @@ export class FindInDataSpaceParams {
   @ApiProperty({
     name: "dataspaceId",
     description: "Name of dataspace",
-    example: "demo/Volve",
+    example: "demo/drogon",
     maxLength: 2048,
     pattern: patternString(dataspaceNamePattern)
   })
@@ -810,7 +1311,8 @@ export class FindInObjectParams extends FindInTypeParams {
 export const transactionIdQueryParam: ApiQueryOptions = {
   name: "transactionId",
   required: false,
-  description: "Identify current transaction",
+  description:
+    "Identify current transaction. Requires authenticated credentials for the creating principal and data partition.",
   example: "1615d8d2-2a2d-482c-885e-14225b89e90c",
   schema: {
     type: "string",
@@ -840,10 +1342,35 @@ export const getSchemasForType = (
 ): any => {
   const schemas: Record<string, SchemasObject> = {};
   schemaObjectFactory.exploreModelSchema(type, schemas);
-  const values = Object.values(schemas);
+  // Nested DTOs (@ValidateNested/@Type) are explored first, so pick the schema
+  // of the requested type by name rather than the first one registered.
+  const schema = schemas[type.name] ?? Object.values(schemas)[0];
   return additionalProperties
-    ? values[0]
-    : { ...values[0], additionalProperties: false };
+    ? schema
+    : { ...schema, additionalProperties: false };
+};
+
+const protocolNames: Record<number, string> = {
+  [Energistics.Etp.v12.Datatypes.Protocol.Store]: "Store (4)",
+  [Energistics.Etp.v12.Datatypes.Protocol.DataArray]: "DataArray (9)",
+  [Energistics.Etp.v12.Datatypes.Protocol.Transaction]: "Transaction (18)",
+  [Energistics.Etp.v12.Datatypes.Protocol.DiscoveryQuery]: "DiscoveryQuery (13)",
+  [Energistics.Etp.v12.Datatypes.Protocol.StoreQuery]: "StoreQuery (14)",
+  [Energistics.Etp.v12.Datatypes.Protocol.GrowingObject]: "GrowingObject (6)",
+  [Energistics.Etp.v12.Datatypes.Protocol.ChannelSubscribe]: "ChannelSubscribe (21)",
+  [Energistics.Etp.v12.Datatypes.Protocol.StoreOSDU]: "StoreOSDU (2404)"
+};
+
+/**
+ * Throw 501 if the ETP server did not negotiate the given protocol.
+ */
+export const requireProtocol = (client: ResqmlClient, protocolId: number): void => {
+  if (!client.isProtocolSupported(protocolId)) {
+    const name = protocolNames[protocolId] ?? `Protocol ${protocolId}`;
+    throw new NotImplementedException(
+      `ETP server does not support ${name}`
+    );
+  }
 };
 
 /*!
@@ -859,26 +1386,22 @@ export const createSession = async (
   dataPartitionId?: string,
   options?: IOptions,
   transactionId?: string,
-  userInfoArg?: string
+  userInfoArg?: string,
+  targetUrl?: string
 ) => {
-  const callerUserInfo = userInfoArg ?? userInfo;
+  const callerUserInfo = userInfoArg ?? (transactionId ? "" : userInfo);
   if (transactionId) {
-    throwIfTerminated(transactionId);
-    const c1 = etpClients.get(transactionId);
-    if (c1 === undefined) {
-      throw new EtpError(
-        `Transaction ${transactionId} does not exists`,
-        ErrorCode.ENOT_FOUND
-      );
-    }
-    // Bind the pooled transaction to the identity that created it: a caller
-    // who only knows the transactionId but is a different principal must not
-    // be able to reuse it (CWE-287).
-    const callerKey = computeOwnerKey(jwt, dataPartitionId, callerUserInfo);
-    if (c1.ownerKey && c1.ownerKey !== callerKey) {
-      throw new ForbiddenException({
-        description: `Transaction ${transactionId} does not belong to the caller`
-      });
+    const c1 = await authorizeTransaction(
+      transactionId,
+      jwt,
+      dataPartitionId,
+      callerUserInfo
+    );
+    // A dropped session is being resumed: wait for it, then the checks
+    // below see either the resumed session or the 410 tombstone.
+    await awaitTransactionResume(c1);
+    if (activeTransaction(transactionId) !== c1) {
+      throw new EtpError("Transaction is no longer active", ErrorCode.ENOT_FOUND);
     }
     if (!c1.client.isConnected()) {
       cleanupTransaction(transactionId);
@@ -887,47 +1410,116 @@ export const createSession = async (
         { transactionId }
       );
     }
+    if (jwt.trim()) {
+      c1.jwt = jwt;
+    }
     clearTimeout(c1.timeoutId);
-    etpClients.set(transactionId, {
-      ...c1,
-      timeoutId: setTimeout(() => {
-        if (etpClients.has(transactionId)) {
-          rollbackTransaction(transactionId);
-        }
-      }, c1.timeoutPeriod * 1000)
-    });
+    c1.timeoutId = setTimeout(() => {
+      if (etpClients.has(transactionId)) {
+        finalizeTransaction(transactionId, "rollback").catch(err =>
+          logger.warn("Transaction timeout rollback failed", {
+            err: sanitizeErrorForLog(err)
+          })
+        );
+      }
+    }, c1.timeoutPeriod * 1000);
     return c1.client;
   } else {
-    const c = new ResqmlClient(options);
-    await c
-      .openSession(etpServerUrl, jwt, dataPartitionId, callerUserInfo)
-      .catch(err => {
-        // EtpError comes from a ProtocolException sent back by the ETP
-        // server (errorFromProtocolException) - its message is an
-        // application-level, sanitized string (e.g. "Partition X not
-        // found", "User has no permissions") that is safe and useful to
-        // surface to the client. Pass it through unchanged.
-        if (isEtpError(err)) {
-          logger.error("[ETP] Failed to open session with ETP server", {
-            errorCode: err.code,
-            message: err.message
-          });
-          throw err;
-        }
-        // Non-EtpError = raw transport failure (WebSocket connect error,
-        // TLS handshake, DNS, sync throw). Those Error objects can carry
-        // nested config / url / auth / socket state, so log only sanitized
-        // primitive fields and return a generic message to the client.
-        logger.error("[ETP] Failed to open session with ETP server", {
-          err: sanitizeErrorForLog(err)
-        });
-        throw new EtpError(
-          "Failed to establish a session with the ETP server",
-          ErrorCode.EINVALID_STATE
-        );
-      });
-    return c;
+    // Non-transaction calls borrow an authenticated session from the pool.
+    // The returned client's closeSession() releases it back to the pool (or
+    // closes it when pooling is disabled / the session is unhealthy), so the
+    // 44 existing "createSession(...) ... closeSession()" call sites need no
+    // changes and transparently reuse warm sessions.
+    //
+    // `targetUrl` lets read-only callers (array stats/reduce/where/where-multi)
+    // route to a dedicated compute endpoint; it is only honoured on this
+    // non-transaction path, so any write transaction always binds to the store.
+    return acquirePooledClient(
+      jwt,
+      dataPartitionId,
+      options,
+      callerUserInfo,
+      targetUrl
+    );
   }
+};
+
+export interface TransactionCaller {
+  jwt: string;
+  dataPartitionId?: string;
+  userInfo?: string;
+}
+
+const activeTransaction = (transactionId: string) => {
+  throwIfTerminated(transactionId);
+  const transaction = etpClients.get(transactionId);
+  if (!transaction) {
+    throw new EtpError(
+      `Transaction ${transactionId} does not exists`,
+      ErrorCode.ENOT_FOUND
+    );
+  }
+  if (transaction.finalizing) {
+    throw new EtpError(
+      "Transaction is being finalized",
+      ErrorCode.EINVALID_STATE
+    );
+  }
+  return transaction;
+};
+
+const authorizeTransaction = async (
+  transactionId: string,
+  jwt: string,
+  dataPartitionId?: string,
+  callerUserInfo = ""
+) => {
+  const original = activeTransaction(transactionId);
+  if (!jwt.trim() && !callerUserInfo.trim()) {
+    throw new UnauthorizedException({
+      description: "Transaction requires caller credentials"
+    });
+  }
+  // Authentication must reach the backend, never reuse a warm pooled session.
+  const authenticationSession = await openNewClient(
+    jwt,
+    dataPartitionId,
+    undefined,
+    callerUserInfo
+  );
+  let callerKey: string;
+  try {
+    callerKey = computeOwnerKey(jwt, dataPartitionId, callerUserInfo);
+  } finally {
+    try {
+      await authenticationSession.closeSession();
+    } catch (err) {
+      logger.warn("Transaction authentication session close failed", {
+        err: sanitizeErrorForLog(err)
+      });
+      if (authenticationSession.isConnected()) {
+        try {
+          await authenticationSession.disconnect();
+        } catch (disconnectError) {
+          logger.warn("Transaction authentication session disconnect failed", {
+            err: sanitizeErrorForLog(disconnectError)
+          });
+        }
+      }
+    }
+  }
+  if (original.ownerKey !== callerKey) {
+    throw new ForbiddenException({
+      description: `Transaction ${transactionId} does not belong to the caller`
+    });
+  }
+  // Timeout, disconnect, or another request can finalize while authentication
+  // is in flight. Never revive or operate on a stale pooled session.
+  const current = activeTransaction(transactionId);
+  if (current.client !== original.client) {
+    throw new EtpError("Transaction is no longer active", ErrorCode.ENOT_FOUND);
+  }
+  return current;
 };
 
 /**
@@ -950,12 +1542,15 @@ export const createTransaction = async (
   retries = 6,
   userInfoArg?: string
 ): Promise<string> => {
-  const callerUserInfo = userInfoArg ?? userInfo;
+  const callerUserInfo = userInfoArg ?? "";
   const ownerKey = computeOwnerKey(jwt, dataPartitionId, callerUserInfo);
   const c = new ResqmlClient(options);
   return c
     .openSession(etpServerUrl, jwt, dataPartitionId, callerUserInfo)
     .then(async () => {
+      // Fail fast with a clean 501 if the server never negotiated the
+      // Transaction protocol, instead of a raw ProtocolException later.
+      requireProtocol(c, Energistics.Etp.v12.Datatypes.Protocol.Transaction);
       // Validate the dataspace exists before starting a transaction (#78)
       const info = await c.getDataspaceInfo([dataspace]);
       if (!info || info.length === 0 || info[0] === null) {
@@ -980,18 +1575,37 @@ export const createTransaction = async (
         closeCode?: number,
         closeReason?: string
       ) => {
+        const t = etpClients.get(idString);
+        if (t?.client === c && t.resuming) {
+          // The WebSocket of a resume attempt dropped: the attempt fails
+          // and the resume loop retries within its budget.
+          return;
+        }
+        const resume =
+          t?.client === c &&
+          !t.finalizing &&
+          RESUME_BUDGET_MS > 0 &&
+          c.canResumeSession();
         logger.warn("WS_SESSION_TERMINATED", {
           transactionId: idString,
           terminatedAt: new Date().toISOString(),
           closeCode,
-          closeReason
+          closeReason,
+          resuming: resume
         });
-        cleanupTransaction(idString, closeCode, closeReason);
+        if (resume) {
+          startTransactionResume(idString, t, closeCode, closeReason);
+        } else {
+          cleanupTransaction(idString, closeCode, closeReason);
+        }
       };
 
       c.onDisconnect(onDisconnect);
 
       const pingIntervalId = setInterval(() => {
+        if (etpClients.get(idString)?.resuming) {
+          return;
+        }
         if (c.isConnected()) {
           c.ping().catch(() => {
             cleanupTransaction(idString);
@@ -1005,13 +1619,18 @@ export const createTransaction = async (
         client: c,
         timeoutId: setTimeout(() => {
           if (etpClients.has(idString)) {
-            rollbackTransaction(idString);
+            finalizeTransaction(idString, "rollback").catch(err =>
+              logger.warn("Transaction timeout rollback failed", {
+                err: sanitizeErrorForLog(err)
+              })
+            );
           }
         }, timeoutPeriod * 1000),
         pingIntervalId,
         timeoutPeriod,
         dataspaceUri: dataspace,
         ownerKey,
+        jwt,
         onDisconnect
       });
       return idString;
@@ -1051,16 +1670,23 @@ export const createTransaction = async (
  */
 const finalizeTransaction = async (
   transactionId: string,
-  op: "commit" | "rollback"
+  op: "commit" | "rollback",
+  caller?: TransactionCaller
 ): Promise<boolean> => {
-  throwIfTerminated(transactionId);
-  const t = etpClients.get(transactionId);
-  if (t === undefined) {
-    throw new EtpError(
-      `Transaction ${transactionId} does not exists`,
-      ErrorCode.ENOT_FOUND
-    );
+  const t = caller
+    ? await authorizeTransaction(
+        transactionId,
+        caller.jwt,
+        caller.dataPartitionId,
+        caller.userInfo
+      )
+    : activeTransaction(transactionId);
+  await awaitTransactionResume(t);
+  // Recheck after await: another finalizer may have resumed first.
+  if (activeTransaction(transactionId) !== t) {
+    throw new EtpError("Transaction is no longer active", ErrorCode.ENOT_FOUND);
   }
+  t.finalizing = true;
   clearTimeout(t.timeoutId);
   clearInterval(t.pingIntervalId);
   if (!t.client.isConnected()) {
@@ -1136,15 +1762,26 @@ const finalizeTransaction = async (
       });
     } finally {
       t.client.offDisconnect(t.onDisconnect);
-    }
-    // The socket may have closed between the op completing and us reaching
-    // here; calling closeSession() in that case would send on a dead
-    // socket and (with the narrowed sendData guard) throw
-    // EtpSessionTerminatedError, masking a successful commit/rollback.
-    // Skip it. If closeSession() itself throws for any other reason, the
-    // outer finally below still cleans up the map entry.
-    if (t.client.isConnected()) {
-      await t.client.closeSession();
+      // Always release the underlying ETP session, on BOTH the success and
+      // the error path. A failed CommitTransaction (e.g. a PostgreSQL FK
+      // violation) rejects here *before* the success-path closeSession()
+      // below would have run; the open-etp-server deliberately keeps that
+      // failed transaction open (expecting a rollback/retry), so if we did
+      // not close the session the WebSocket and the server-side write
+      // transaction would be orphaned, leaving the dataspace locked
+      // (`dataspace_being_written_`) until the gateway restarts - every
+      // subsequent StartTransaction then fails with 412 "too many write
+      // transaction URI(s)". Closing the session tears the server session
+      // down, which rolls back the dangling transaction and releases the
+      // lock. Guarded by isConnected() so a mid-flight socket close does not
+      // send on a dead socket (which would mask a successful commit), and
+      // best-effort so a closeSession() failure never hides the original op
+      // error nor skips the map cleanup in the outer finally.
+      if (t.client.isConnected()) {
+        await t.client.closeSession().catch(() => {
+          /* best effort - releasing the lock, not the caller's concern */
+        });
+      }
     }
   } finally {
     etpClients.delete(transactionId);
@@ -1158,8 +1795,17 @@ const finalizeTransaction = async (
  * @param {string} transactionId Transaction identifier
  * @returns
  */
-export const commitTransaction = (transactionId: string): Promise<boolean> =>
-  finalizeTransaction(transactionId, "commit");
+export const commitTransaction = (
+  transactionId: string,
+  jwt: string,
+  dataPartitionId?: string,
+  callerUserInfo?: string
+): Promise<boolean> =>
+  finalizeTransaction(transactionId, "commit", {
+    jwt,
+    dataPartitionId,
+    userInfo: callerUserInfo
+  });
 
 /**
  * Rollback the transaction
@@ -1167,8 +1813,78 @@ export const commitTransaction = (transactionId: string): Promise<boolean> =>
  * @param {string} transactionId Transaction identifier
  * @returns
  */
-export const rollbackTransaction = (transactionId: string): Promise<boolean> =>
-  finalizeTransaction(transactionId, "rollback");
+export const rollbackTransaction = (
+  transactionId: string,
+  jwt: string,
+  dataPartitionId?: string,
+  callerUserInfo?: string
+): Promise<boolean> =>
+  finalizeTransaction(transactionId, "rollback", {
+    jwt,
+    dataPartitionId,
+    userInfo: callerUserInfo
+  });
+
+/**
+ * Run `work` inside the caller's transaction (`transactionId` given), or
+ * inside a fresh transaction on `dataspaceId` that is committed when `work`
+ * resolves and rolled back when it rejects.
+ *
+ * Use this for every write route that must be durable in auto-commit mode:
+ * open-etp-server runs a handler without a client transaction in a *local*
+ * transaction whose outcome is not visible to the client, so an explicit
+ * transaction is the only way to guarantee the write is committed.
+ *
+ * @param caller Bearer / partition / user-info of the HTTP caller
+ * @param dataspaceId Dataspace path (not URI) the transaction is opened on
+ * @param transactionId Caller-owned transaction, left open when given
+ * @param work Callback receiving the transaction id to pass to `createSession`
+ */
+export async function withTransaction<T>(
+  caller: TransactionCaller,
+  dataspaceId: string,
+  transactionId: string | undefined,
+  work: (txId: string) => Promise<T>
+): Promise<T> {
+  const own = !transactionId;
+  // createTransaction takes the dataspace URI (as POST /transactions does), not the path id.
+  const dataspaceUri = EtpUri.createDataSpaceUri(dataspaceId).uri;
+  const txId =
+    transactionId ??
+    (await createTransaction(
+      caller.jwt,
+      dataspaceUri,
+      undefined,
+      caller.dataPartitionId,
+      300,
+      6,
+      caller.userInfo
+    ).catch(err => {
+      throw httpErrorFromEtpError(err);
+    }));
+  try {
+    const result = await work(txId);
+    if (own) {
+      await commitTransaction(
+        txId,
+        caller.jwt,
+        caller.dataPartitionId,
+        caller.userInfo
+      );
+    }
+    return result;
+  } catch (err) {
+    if (own) {
+      await rollbackTransaction(
+        txId,
+        caller.jwt,
+        caller.dataPartitionId,
+        caller.userInfo
+      ).catch(() => undefined);
+    }
+    throw err;
+  }
+}
 
 /**
  * Validate that a transaction belongs to the given dataspace.
@@ -1344,39 +2060,6 @@ export function isEtpError(err: unknown): err is EtpError {
     typeof (err as EtpError).code === "number"
   );
 }
-
-/**
- * Reduce an arbitrary thrown value to a small, well-known set of primitive
- * fields safe to persist in server logs. Avoids accidentally serialising
- * nested request / config / token / socket state attached to library errors
- * (e.g. axios, ws, jwt) which may contain credentials or PII.
- */
-export const sanitizeErrorForLog = (err: unknown): Record<string, unknown> => {
-  if (err instanceof Error) {
-    const e = err as Error & { code?: unknown };
-    return {
-      name: e.name,
-      message: e.message,
-      code:
-        typeof e.code === "number" || typeof e.code === "string"
-          ? e.code
-          : undefined,
-      stack: e.stack
-    };
-  }
-  if (err && typeof err === "object") {
-    const e = err as { name?: unknown; message?: unknown; code?: unknown };
-    return {
-      name: typeof e.name === "string" ? e.name : undefined,
-      message: typeof e.message === "string" ? e.message : undefined,
-      code:
-        typeof e.code === "number" || typeof e.code === "string"
-          ? e.code
-          : undefined
-    };
-  }
-  return { message: String(err) };
-};
 
 /**
  * Create a HttpException from an ETPError

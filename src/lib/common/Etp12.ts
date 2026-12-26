@@ -2531,6 +2531,8 @@ export namespace Energistics {
           RESERVED_23 = 23,
           Dataspace = 24,
           SupportedTypes = 25,
+          CoreOSDU = 2400,
+          StoreOSDU = 2404,
           DataspaceOSDU = 2424
         }
       }
@@ -8004,6 +8006,89 @@ export namespace Energistics {
 export namespace Energistics {
   export namespace Etp {
     export namespace v12 {
+      export namespace Datatypes {
+        export namespace Object {
+          export class RemoteServer {
+            public static _schema: any = JSON.parse(`{
+  "type": "record",
+  "namespace": "Energistics.Etp.v12.Datatypes.Object",
+  "name": "RemoteServer",
+  "fields": [
+    {
+      "name": "sourcePartition",
+      "type": "string"
+    },
+    {
+      "name": "sourceJwt",
+      "type": "string"
+    },
+    {
+      "name": "sourceDataspacePath",
+      "type": "string"
+    },
+    {
+      "name": "sourceServer",
+      "type": "string"
+    }
+  ],
+  "fullName": "Energistics.Etp.v12.Datatypes.Object.RemoteServer",
+  "depends": []
+}`);
+            public sourcePartition: AvroString = "";
+            public sourceJwt: AvroString = "";
+            public sourceDataspacePath: AvroString = "";
+            public sourceServer: AvroString = "";
+          }
+        }
+      }
+    }
+  }
+}
+export namespace Energistics {
+  export namespace Etp {
+    export namespace v12 {
+      export namespace Datatypes {
+        export namespace Object {
+          export class TableData {
+            public static _schema: any = JSON.parse(`{
+  "type": "record",
+  "namespace": "Energistics.Etp.v12.Datatypes.Object",
+  "name": "TableData",
+  "fields": [
+    {
+      "name": "copyStatus",
+      "type": "int"
+    },
+    {
+      "name": "tableStatus",
+      "type": "int"
+    },
+    {
+      "name": "tableName",
+      "type": "string"
+    },
+    {
+      "name": "tableData",
+      "type": "bytes",
+      "default": ""
+    }
+  ],
+  "fullName": "Energistics.Etp.v12.Datatypes.Object.TableData",
+  "depends": []
+}`);
+            public copyStatus: Integer32 = 0;
+            public tableStatus: Integer32 = 0;
+            public tableName: AvroString = "";
+            public tableData: Bytes = Buffer.alloc(0);
+          }
+        }
+      }
+    }
+  }
+}
+export namespace Energistics {
+  export namespace Etp {
+    export namespace v12 {
       export namespace Protocol {
         export namespace Discovery {
           export class GetResourcesResponse {
@@ -8813,6 +8898,137 @@ export namespace Energistics {
 export namespace Energistics {
   export namespace Etp {
     export namespace v12 {
+      export namespace Protocol {
+        export namespace CoreOSDU {
+          export class ResumeSession {
+            public static _schema: any = JSON.parse(`{
+  "type": "record",
+  "namespace": "Energistics.Etp.v12.Protocol.CoreOSDU",
+  "name": "ResumeSession",
+  "protocol": "2400",
+  "messageType": "1",
+  "senderRole": "client",
+  "protocolRoles": "client, server",
+  "multipartFlag": false,
+  "fields": [
+    {
+      "name": "applicationName",
+      "type": "string",
+      "description": "The string by which the client identifies itself, normally a software product or system name. The format is entirely application dependent. Vendors are encouraged to identify their company name as part of this string."
+    },
+    {
+      "name": "applicationVersion",
+      "type": "string",
+      "description": "The version of the application identified in applicationName."
+    },
+    {
+      "name": "clientInstanceId",
+      "type": "Energistics.Etp.v12.Datatypes.Uuid",
+      "description": "A UUID that a client assigns itself to uniquely identify this instance of the client in an ETP session. It must be of the type Uuid. See also, serverInstanceId and sessionId (in theOpenSession message)"
+    },
+    {
+      "name": "currentDateTime",
+      "type": "long",
+      "description": "The current date and time of the endpoint's system clock. When establishing an ETP session, each endpoint indicates its current date and time. The purpose of this field is part of the behavior for eventual consistency between 2 stores. It must be a UTC dateTime value, serialized as a long, using the Avro logical type timestamp-micros (microseconds from the Unix Epoch, 1 January 1970 00:00:00.000000 UTC)."
+    },
+    {
+      "name": "sessionId",
+      "type": "Energistics.Etp.v12.Datatypes.Uuid",
+      "description": "The ID (UUID) of the session to reconnect to. It must be of the type Uuid."
+    }
+  ],
+  "fullName": "Energistics.Etp.v12.Protocol.CoreOSDU.ResumeSession",
+  "depends": [
+    "Energistics.Etp.v12.Datatypes.Uuid"
+  ]
+}`);
+            public static _protocol = 2400;
+            public static _messageTypeId = 1;
+            public applicationName: AvroString = "";
+            public applicationVersion: AvroString = "";
+            public clientInstanceId: Energistics.Etp.v12.Datatypes.Uuid = [
+              0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+            ];
+            public currentDateTime: Integer64 = BigInt(0);
+            public sessionId: Energistics.Etp.v12.Datatypes.Uuid = [
+              0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+            ];
+          }
+          export const MsgResumeSession = 1;
+        }
+      }
+    }
+  }
+}
+export namespace Energistics {
+  export namespace Etp {
+    export namespace v12 {
+      export namespace Protocol {
+        export namespace CoreOSDU {
+          export class ResumeSessionResponse {
+            public static _schema: any = JSON.parse(`{
+  "type": "record",
+  "namespace": "Energistics.Etp.v12.Protocol.CoreOSDU",
+  "name": "ResumeSessionResponse",
+  "protocol": "2400",
+  "messageType": "2",
+  "senderRole": "server",
+  "protocolRoles": "client, server",
+  "multipartFlag": false,
+  "fields": [
+    {
+      "name": "applicationName",
+      "type": "string"
+    },
+    {
+      "name": "applicationVersion",
+      "type": "string"
+    },
+    {
+      "name": "serverInstanceId",
+      "type": "Energistics.Etp.v12.Datatypes.Uuid"
+    },
+    {
+      "name": "currentDateTime",
+      "type": "long"
+    },
+    {
+      "name": "sessionId",
+      "type": "Energistics.Etp.v12.Datatypes.Uuid"
+    },
+    {
+      "name": "earliestRetainedChangeTime",
+      "type": "long"
+    }
+  ],
+  "fullName": "Energistics.Etp.v12.Protocol.CoreOSDU.ResumeSessionResponse",
+  "depends": [
+    "Energistics.Etp.v12.Datatypes.Uuid",
+    "Energistics.Etp.v12.Datatypes.Uuid"
+  ]
+}`);
+            public static _protocol = 2400;
+            public static _messageTypeId = 2;
+            public applicationName: AvroString = "";
+            public applicationVersion: AvroString = "";
+            public serverInstanceId: Energistics.Etp.v12.Datatypes.Uuid = [
+              0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+            ];
+            public currentDateTime: Integer64 = BigInt(0);
+            public sessionId: Energistics.Etp.v12.Datatypes.Uuid = [
+              0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+            ];
+            public earliestRetainedChangeTime: Integer64 = BigInt(0);
+          }
+          export const MsgResumeSessionResponse = 2;
+        }
+      }
+    }
+  }
+}
+export namespace Energistics {
+  export namespace Etp {
+    export namespace v12 {
       export namespace PrivateProtocols {
         export namespace WitsmlSoap {
           export class WMLS_AddToStore {
@@ -9379,6 +9595,92 @@ export namespace Energistics {
   export namespace Etp {
     export namespace v12 {
       export namespace Protocol {
+        export namespace StoreOSDU {
+          export class CopyDataObjectsByValue {
+            public static _schema: any = JSON.parse(`{
+  "type": "record",
+  "namespace": "Energistics.Etp.v12.Protocol.StoreOSDU",
+  "name": "CopyDataObjectsByValue",
+  "protocol": "2404",
+  "messageType": "1",
+  "senderRole": "customer",
+  "protocolRoles": "store,customer",
+  "multipartFlag": false,
+  "fields": [
+    {
+      "name": "uri",
+      "type": "string"
+    },
+    {
+      "name": "sourcesDepth",
+      "type": "int"
+    },
+    {
+      "name": "dataObjectTypes",
+      "type": {
+        "type": "array",
+        "items": "string"
+      }
+    }
+  ],
+  "fullName": "Energistics.Etp.v12.Protocol.StoreOSDU.CopyDataObjectsByValue",
+  "depends": []
+}`);
+            public static _protocol = 2404;
+            public static _messageTypeId = 1;
+            public uri: AvroString = "";
+            public sourcesDepth: Integer32 = 0;
+            /** @maxItems 100000 */
+            public dataObjectTypes: AvroString[] = [];
+          }
+          export const MsgCopyDataObjectsByValue = 1;
+        }
+      }
+    }
+  }
+}
+export namespace Energistics {
+  export namespace Etp {
+    export namespace v12 {
+      export namespace Protocol {
+        export namespace StoreOSDU {
+          export class CopyDataObjectsByValueResponse {
+            public static _schema: any = JSON.parse(`{
+  "type": "record",
+  "namespace": "Energistics.Etp.v12.Protocol.StoreOSDU",
+  "name": "CopyDataObjectsByValueResponse",
+  "protocol": "2404",
+  "messageType": "2",
+  "senderRole": "store",
+  "protocolRoles": "store,customer",
+  "multipartFlag": true,
+  "fields": [
+    {
+      "name": "copiedDataObjects",
+      "type": {
+        "type": "array",
+        "items": "string"
+      }
+    }
+  ],
+  "fullName": "Energistics.Etp.v12.Protocol.StoreOSDU.CopyDataObjectsByValueResponse",
+  "depends": []
+}`);
+            public static _protocol = 2404;
+            public static _messageTypeId = 2;
+            /** @maxItems 100000 */
+            public copiedDataObjects: AvroString[] = [];
+          }
+          export const MsgCopyDataObjectsByValueResponse = 2;
+        }
+      }
+    }
+  }
+}
+export namespace Energistics {
+  export namespace Etp {
+    export namespace v12 {
+      export namespace Protocol {
         export namespace DataspaceOSDU {
           export class GetDataspaceInfo {
             public static _schema: any = JSON.parse(`{
@@ -9686,6 +9988,297 @@ export namespace Energistics {
             public success = new Map<AvroString, AvroString>();
           }
           export const MsgCopyToDataspaceResponse = 8;
+        }
+      }
+    }
+  }
+}
+export namespace Energistics {
+  export namespace Etp {
+    export namespace v12 {
+      export namespace Protocol {
+        export namespace DataspaceOSDU {
+          export class CopyDataspaceFromRemote {
+            public static _schema: any = JSON.parse(`{
+  "type": "record",
+  "namespace": "Energistics.Etp.v12.Protocol.DataspaceOSDU",
+  "name": "CopyDataspaceFromRemote",
+  "protocol": "2424",
+  "messageType": "9",
+  "senderRole": "customer",
+  "protocolRoles": "store,customer",
+  "multipartFlag": false,
+  "fields": [
+    {
+      "name": "action",
+      "type": "string"
+    },
+    {
+      "name": "dataspacePath",
+      "type": "string"
+    },
+    {
+      "name": "sourceServer",
+      "type": "Energistics.Etp.v12.Datatypes.Object.RemoteServer"
+    },
+    {
+      "name": "extraData",
+      "type": {
+        "type": "map",
+        "values": "string"
+      }
+    }
+  ],
+  "fullName": "Energistics.Etp.v12.Protocol.DataspaceOSDU.CopyDataspaceFromRemote",
+  "depends": [
+    "Energistics.Etp.v12.Datatypes.Object.RemoteServer"
+  ]
+}`);
+            public static _protocol = 2424;
+            public static _messageTypeId = 9;
+            public action: AvroString = "";
+            public dataspacePath: AvroString = "";
+            public sourceServer: Energistics.Etp.v12.Datatypes.Object.RemoteServer =
+              new Energistics.Etp.v12.Datatypes.Object.RemoteServer();
+            public extraData = new Map<AvroString, AvroString>();
+          }
+          export const MsgCopyDataspaceFromRemote = 9;
+        }
+      }
+    }
+  }
+}
+export namespace Energistics {
+  export namespace Etp {
+    export namespace v12 {
+      export namespace Protocol {
+        export namespace DataspaceOSDU {
+          export class CopyDataspaceFromRemoteResponse {
+            public static _schema: any = JSON.parse(`{
+  "type": "record",
+  "namespace": "Energistics.Etp.v12.Protocol.DataspaceOSDU",
+  "name": "CopyDataspaceFromRemoteResponse",
+  "protocol": "2424",
+  "messageType": "10",
+  "senderRole": "store",
+  "protocolRoles": "store,customer",
+  "multipartFlag": true,
+  "fields": [
+    {
+      "name": "tableData",
+      "type": {
+        "type": "array",
+        "items": "Energistics.Etp.v12.Datatypes.Object.TableData"
+      },
+      "default": []
+    }
+  ],
+  "fullName": "Energistics.Etp.v12.Protocol.DataspaceOSDU.CopyDataspaceFromRemoteResponse",
+  "depends": [
+    "Energistics.Etp.v12.Datatypes.Object.TableData"
+  ]
+}`);
+            public static _protocol = 2424;
+            public static _messageTypeId = 10;
+            /** @maxItems 100000 */
+            public tableData: Energistics.Etp.v12.Datatypes.Object.TableData[] =
+              [];
+          }
+          export const MsgCopyDataspaceFromRemoteResponse = 10;
+        }
+      }
+    }
+  }
+}
+export namespace Energistics {
+  export namespace Etp {
+    export namespace v12 {
+      export namespace Protocol {
+        export namespace DataspaceOSDU {
+          export class CopyDataspaceToRemote {
+            public static _schema: any = JSON.parse(`{
+  "type": "record",
+  "namespace": "Energistics.Etp.v12.Protocol.DataspaceOSDU",
+  "name": "CopyDataspaceToRemote",
+  "protocol": "2424",
+  "messageType": "11",
+  "senderRole": "customer",
+  "protocolRoles": "store,customer",
+  "multipartFlag": false,
+  "fields": [
+    {
+      "name": "action",
+      "type": "string"
+    },
+    {
+      "name": "dataspacePath",
+      "type": "string"
+    },
+    {
+      "name": "targetServer",
+      "type": "Energistics.Etp.v12.Datatypes.Object.RemoteServer"
+    },
+    {
+      "name": "extraData",
+      "type": {
+        "type": "map",
+        "values": "string"
+      }
+    },
+    {
+      "name": "tableData",
+      "type": {
+        "type": "array",
+        "items": "Energistics.Etp.v12.Datatypes.Object.TableData"
+      },
+      "default": []
+    }
+  ],
+  "fullName": "Energistics.Etp.v12.Protocol.DataspaceOSDU.CopyDataspaceToRemote",
+  "depends": [
+    "Energistics.Etp.v12.Datatypes.Object.RemoteServer",
+    "Energistics.Etp.v12.Datatypes.Object.TableData"
+  ]
+}`);
+            public static _protocol = 2424;
+            public static _messageTypeId = 11;
+            public action: AvroString = "";
+            public dataspacePath: AvroString = "";
+            public targetServer: Energistics.Etp.v12.Datatypes.Object.RemoteServer =
+              new Energistics.Etp.v12.Datatypes.Object.RemoteServer();
+            public extraData = new Map<AvroString, AvroString>();
+            /** @maxItems 100000 */
+            public tableData: Energistics.Etp.v12.Datatypes.Object.TableData[] =
+              [];
+          }
+          export const MsgCopyDataspaceToRemote = 11;
+        }
+      }
+    }
+  }
+}
+export namespace Energistics {
+  export namespace Etp {
+    export namespace v12 {
+      export namespace Protocol {
+        export namespace DataspaceOSDU {
+          export class CopyDataspaceToRemoteResponse {
+            public static _schema: any = JSON.parse(`{
+  "type": "record",
+  "namespace": "Energistics.Etp.v12.Protocol.DataspaceOSDU",
+  "name": "CopyDataspaceToRemoteResponse",
+  "protocol": "2424",
+  "messageType": "12",
+  "senderRole": "store",
+  "protocolRoles": "store,customer",
+  "multipartFlag": true,
+  "fields": [
+    {
+      "name": "tableData",
+      "type": {
+        "type": "array",
+        "items": "Energistics.Etp.v12.Datatypes.Object.TableData"
+      },
+      "default": []
+    }
+  ],
+  "fullName": "Energistics.Etp.v12.Protocol.DataspaceOSDU.CopyDataspaceToRemoteResponse",
+  "depends": [
+    "Energistics.Etp.v12.Datatypes.Object.TableData"
+  ]
+}`);
+            public static _protocol = 2424;
+            public static _messageTypeId = 12;
+            /** @maxItems 100000 */
+            public tableData: Energistics.Etp.v12.Datatypes.Object.TableData[] =
+              [];
+          }
+          export const MsgCopyDataspaceToRemoteResponse = 12;
+        }
+      }
+    }
+  }
+}
+export namespace Energistics {
+  export namespace Etp {
+    export namespace v12 {
+      export namespace Protocol {
+        export namespace DataspaceOSDU {
+          export class PutDataspaceInfo {
+            public static _schema: any = JSON.parse(`{
+  "type": "record",
+  "namespace": "Energistics.Etp.v12.Protocol.DataspaceOSDU",
+  "name": "PutDataspaceInfo",
+  "protocol": "2424",
+  "messageType": "13",
+  "senderRole": "customer",
+  "protocolRoles": "store,customer",
+  "multipartFlag": false,
+  "fields": [
+    {
+      "name": "dataspaces",
+      "type": {
+        "type": "map",
+        "values": "Energistics.Etp.v12.Datatypes.Object.Dataspace"
+      }
+    },
+    {
+      "name": "override",
+      "type": "boolean",
+      "default": false
+    }
+  ],
+  "fullName": "Energistics.Etp.v12.Protocol.DataspaceOSDU.PutDataspaceInfo",
+  "depends": [
+    "Energistics.Etp.v12.Datatypes.Object.Dataspace"
+  ]
+}`);
+            public static _protocol = 2424;
+            public static _messageTypeId = 13;
+            public dataspaces = new Map<
+              AvroString,
+              Energistics.Etp.v12.Datatypes.Object.Dataspace
+            >();
+            public override = false;
+          }
+          export const MsgPutDataspaceInfo = 13;
+        }
+      }
+    }
+  }
+}
+export namespace Energistics {
+  export namespace Etp {
+    export namespace v12 {
+      export namespace Protocol {
+        export namespace DataspaceOSDU {
+          export class PutDataspaceInfoResponse {
+            public static _schema: any = JSON.parse(`{
+  "type": "record",
+  "namespace": "Energistics.Etp.v12.Protocol.DataspaceOSDU",
+  "name": "PutDataspaceInfoResponse",
+  "protocol": "2424",
+  "messageType": "14",
+  "senderRole": "store",
+  "protocolRoles": "store,customer",
+  "multipartFlag": false,
+  "fields": [
+    {
+      "name": "success",
+      "type": {
+        "type": "map",
+        "values": "string"
+      }
+    }
+  ],
+  "fullName": "Energistics.Etp.v12.Protocol.DataspaceOSDU.PutDataspaceInfoResponse",
+  "depends": []
+}`);
+            public static _protocol = 2424;
+            public static _messageTypeId = 14;
+            public success = new Map<AvroString, AvroString>();
+          }
+          export const MsgPutDataspaceInfoResponse = 14;
         }
       }
     }

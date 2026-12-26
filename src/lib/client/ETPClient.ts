@@ -15,16 +15,34 @@
 // ============================================================================
 
 import * as WebSocket from "websocket";
-import { stringify as stringifyUuid } from "uuid";
+import {
+  parse as parseUuid,
+  stringify as stringifyUuid,
+  v4 as uuidRandom
+} from "uuid";
 import { BinaryReader, BinaryWriter } from "../common/EtpAvro";
 
 import { Energistics } from "../common/Etp12";
-import { EtpDataValue } from "../common/EtpTypes";
+import {
+  ErrorCode,
+  EtpDataValue,
+  EtpError,
+  SessionNotResumableError
+} from "../common/EtpTypes";
 import { EtpUri } from "../common/EtpUri";
 import { ETPCore, IConfiguration } from "../common/ETPCore";
+import type {
+  CoreOSDUCustomer,
+  ResumeSessionResponse
+} from "../protocols/CoreOSDUCustomer";
 
 const Core = Energistics.Etp.v12.Protocol.Core;
 const PROTOCOL = Energistics.Etp.v12.Datatypes.Protocol;
+
+const copyUuid = (
+  uuid: ArrayLike<number>
+): Energistics.Etp.v12.Datatypes.Uuid =>
+  Array.from(uuid) as Energistics.Etp.v12.Datatypes.Uuid;
 
 export interface IClientConfig extends WebSocket.IConfig {
   url: string;
@@ -46,11 +64,20 @@ export class ETPClient extends ETPCore {
   public dataSpaceSupported: boolean;
   public dataSpaceOSDUSupported: boolean;
   public transactionSupported: boolean;
+  /** CoreOSDU(2400) negotiated: a dropped session can be resumed with {@link resumeSession}. */
+  public coreOSDUSupported: boolean;
   public enableMessageReceptionTracing: boolean;
+  /** Identifies this client instance for the server; reused by ResumeSession. */
+  public readonly clientInstanceId: Energistics.Etp.v12.Datatypes.Uuid =
+    copyUuid(parseUuid(uuidRandom()));
   private host = "";
   private readonly serverProtocols: Energistics.Etp.v12.Datatypes.SupportedProtocol[] =
     [];
   private buffer: Buffer = Buffer.alloc(2048);
+  // `OpenSession.sessionId` of the last opened session, kept while it may be resumed
+  private resumableSessionId: Energistics.Etp.v12.Datatypes.Uuid | null = null;
+  // Negotiated payload size of that session: connect() resets negotiatedSize, resume does not renegotiate
+  private resumableNegotiatedSize?: number;
 
   /** Check whether the server negotiated a given protocol in the current session. */
   public isProtocolSupported(protocolId: number): boolean {
@@ -62,6 +89,7 @@ export class ETPClient extends ETPCore {
     this.dataSpaceSupported = false;
     this.dataSpaceOSDUSupported = false;
     this.transactionSupported = false;
+    this.coreOSDUSupported = false;
     this.enableMessageReceptionTracing = false;
   }
 
@@ -250,6 +278,20 @@ export class ETPClient extends ETPCore {
       this.messageQueueDepth = Number(messageQueueDepth);
     }
 
+    // Array-compute capability advertisement. A compute-capable store advertises
+    // `supportedArrayExtensions`; an un-updated M27 store omits it. Record the
+    // explicit tri-state here (the key's presence is the signal; its value is an
+    // advisory extension list) so array-compute routes can refuse to send
+    // stats/reduce/where/where-multi/arith to a known non-compute server up front.
+    const arrayExt = messageBody.endpointCapabilities.get(
+      "supportedArrayExtensions"
+    );
+    this.serverSupportsArrayExtensions = arrayExt !== undefined;
+    this.serverArrayExtensions =
+      typeof arrayExt?.item?._string === "string"
+        ? arrayExt.item._string
+        : undefined;
+
     messageBody.supportedProtocols.forEach(
       (protocol: Energistics.Etp.v12.Datatypes.SupportedProtocol) => {
         const protocolId = protocol.protocol;
@@ -275,6 +317,10 @@ export class ETPClient extends ETPCore {
           this.transactionSupported = true;
         }
 
+        if (protocolId === PROTOCOL.CoreOSDU) {
+          this.coreOSDUSupported = true;
+        }
+
         // Save it, so handlers can have access to any capabilities.
         this.serverProtocols[protocolId] = protocol;
         if (this.handlers[protocolId]) {
@@ -282,7 +328,87 @@ export class ETPClient extends ETPCore {
         }
       }
     );
+    this.resumableSessionId = this.coreOSDUSupported
+      ? copyUuid(messageBody.sessionId)
+      : null;
+    this.resumableNegotiatedSize = this.negotiatedSize;
     this.emit("open");
+  }
+
+  /** Whether the WebSocket is open, with or without an ETP session. */
+  public isSocketOpen(): boolean {
+    return this.connection?.readyState === 1;
+  }
+
+  /**
+   * Whether a dropped session can be resumed: CoreOSDU was negotiated, the
+   * session was not closed with Core.CloseSession and no session is active.
+   * The store may still have expired it (keep-alive duration).
+   */
+  public canResumeSession(): boolean {
+    return (
+      this.coreOSDUSupported &&
+      this.resumableSessionId !== null &&
+      !this.isInSession()
+    );
+  }
+
+  /**
+   * Resume the dropped session on the current (freshly connected) WebSocket
+   * with `CoreOSDU.ResumeSession`, sent instead of `Core.RequestSession`.
+   * Negotiated protocols and capabilities of the original session are kept.
+   * On success emits "resume" with the response.
+   *
+   * @param {string} applicationName Client application name
+   * @param {string} applicationVersion Client application version
+   * @param {number} [timeoutMs=0] Rejects with `ETIMED_OUT` after this delay, 0 waits forever
+   * @returns {Promise<ResumeSessionResponse>}
+   * @throws {SessionNotResumableError} if no resumable session or the store no longer keeps it
+   * @memberof ETPClient
+   */
+  public async resumeSession(
+    applicationName: string,
+    applicationVersion: string,
+    timeoutMs = 0
+  ): Promise<ResumeSessionResponse> {
+    const customer = this.handlers[PROTOCOL.CoreOSDU] as
+      | CoreOSDUCustomer
+      | undefined;
+    const sessionId = this.resumableSessionId;
+    if (!customer || !this.canResumeSession() || sessionId === null) {
+      throw new SessionNotResumableError(
+        "No resumable ETP session: CoreOSDU not negotiated, session closed or still active",
+        ErrorCode.EINVALID_STATE
+      );
+    }
+    try {
+      const response = await customer.resumeSession(
+        sessionId,
+        this.clientInstanceId,
+        applicationName,
+        applicationVersion,
+        timeoutMs
+      );
+      this.sessionId = copyUuid(response.sessionId);
+      this.resumableSessionId = copyUuid(response.sessionId);
+      this.negotiatedSize = this.resumableNegotiatedSize;
+      this.logTrace(
+        `Resumed Session ${stringifyUuid(
+          new Uint8Array(response.sessionId)
+        )} with ${this.host}`
+      );
+      this.emit("resume", response);
+      return response;
+    } catch (err) {
+      if (err instanceof SessionNotResumableError) {
+        this.resumableSessionId = null;
+      }
+      throw err;
+    }
+  }
+
+  protected onSessionClosed(): void {
+    this.resumableSessionId = null;
   }
 
   public onAuthorizeResponse(
@@ -297,6 +423,14 @@ export class ETPClient extends ETPCore {
 
   public onSocketClose(event: WebSocket.ICloseEvent): void {
     this.sessionId = EtpUri.invalidGuid();
+    (
+      this.handlers[PROTOCOL.CoreOSDU] as CoreOSDUCustomer | undefined
+    )?.cancelPending(
+      new EtpError(
+        `WebSocket closed before ResumeSession response: ${event.code} ${event.reason}`,
+        ErrorCode.EINVALID_STATE
+      )
+    );
     this.connection &&
       this.logTrace(
         `Peer ${this.connection.url} disconnected: ${event.reason}.`
@@ -361,9 +495,6 @@ export class ETPClient extends ETPCore {
         Core.MsgRequestSession,
         BigInt(0)
       );
-    const sessionUuid: Energistics.Etp.v12.Datatypes.Uuid = [
-      1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 2
-    ];
     const dataObjectCapabilities = new Map<
       string,
       Energistics.Etp.v12.Datatypes.DataValue
@@ -374,7 +505,7 @@ export class ETPClient extends ETPCore {
     const message: Energistics.Etp.v12.Protocol.Core.RequestSession = {
       applicationName,
       applicationVersion,
-      clientInstanceId: sessionUuid,
+      clientInstanceId: this.clientInstanceId,
       currentDateTime: BigInt(new Date().getTime()) * BigInt(1000), //Time in microseconds
       earliestRetainedChangeTime: BigInt(new Date().getTime()) * BigInt(1000),
       endpointCapabilities: new Map<

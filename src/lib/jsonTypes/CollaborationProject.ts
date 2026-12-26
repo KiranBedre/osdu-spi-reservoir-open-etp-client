@@ -12,14 +12,18 @@ import {
 } from "./Generated/master-data/CollaborationProject.1.0.0";
 
 /**
- * S5: CollaborationProject - maps an ETP dataspace to an OSDU
- * master-data--CollaborationProject record.
+ * CollaborationProject - the OSDU `master-data--CollaborationProject` record
+ * RDDMS proposes to the Project-and-Workflow service (PWS) for an ETP
+ * dataspace (`POST /dataspaces/{id}/collaboration`).
  *
- * The dataspace IS the collaboration namespace: temporary/WIP objects live
- * there until "published" to the system of record.
+ * PWS owns the record once created. Its `Namespace` is the collaboration
+ * uuid Storage expects in `x-collaboration: id=<Namespace>,application=…`;
+ * WIP records written with that header live in the project namespace until
+ * published, trusted records are assigned to the project by id.
  */
 
-const RDDMS_COLLABORATION_NAMESPACE = "6ba7b810-9dad-11d1-80b4-00c04fd430c8";
+export const RDDMS_COLLABORATION_NAMESPACE =
+  "6ba7b810-9dad-11d1-80b4-00c04fd430c8";
 
 class CollaborationProjectOSDU implements CollaborationProject {
   public acl = { owners: [] as string[], viewers: [] as string[] };
@@ -89,7 +93,8 @@ class CollaborationProjectOSDU implements CollaborationProject {
       Name: dataspace.path ?? etpUri.dataSpace,
       ProjectName: dataspace.path ?? etpUri.dataSpace,
       Description: `Collaboration project for ETP dataspace '${etpUri.dataSpace}'`,
-      Namespace: etpUri.dataSpace,
+      // PWS/Storage collaboration id (must be a uuid, unique per project).
+      Namespace: collaborationId,
       LifecycleStatusID: `${context.partition}:reference-data--CollaborationProjectLifecycleStatus:${lifecycleStatus}:`,
       CreationDateTime: this.createTime,
       LifecycleEvents: lifecycleEvents,
@@ -131,8 +136,8 @@ export const CollaborationProjectManifest = (
   new CollaborationProjectOSDU(dataspace, context, collaborationId, isLocked);
 
 /**
- * Derive a deterministic collaboration UUID from a dataspace name.
- * Re-uses the same namespace as the S4 auto-collaboration in Manifest.ts.
+ * Derive a deterministic collaboration UUID from a dataspace name, used when
+ * a collaboration is bound to a dataspace without naming an existing project.
  */
 export const deriveCollaborationId = (dataspaceName: string): string =>
   uuidNameSpace(dataspaceName, RDDMS_COLLABORATION_NAMESPACE);

@@ -15,7 +15,10 @@ import { iri, lit, RdfDocumentModel } from "./RdfDocument";
 import { ResqmlOSDUMap } from "../../jsonTypes/OsduContext";
 import {
     getMnemonicEntries,
-    getPropertyEntries
+    getParentProperty,
+    getPropertyEntries,
+    getPropertyTypeIdForProperty,
+    isKnownPwlsProperty
 } from "../../jsonTypes/PwlsCurveCatalog";
 
 // --- namespaces -------------------------------------------------------------
@@ -330,6 +333,23 @@ export const buildPwlsSkosDocument = (
             predicates.push({
                 predicate: rddms("quantityClass"),
                 objects: [lit(quantityClass)]
+            });
+        const parent = getParentProperty(property);
+        if (parent && isKnownPwlsProperty(parent))
+            predicates.push({
+                predicate: skos("broader"),
+                objects: [iri(propertyConceptIri(parent))]
+            });
+        else
+            predicates.push({
+                predicate: skos("topConceptOf"),
+                objects: [iri(SCHEME_IRI)]
+            });
+        const propertyTypeId = getPropertyTypeIdForProperty(property);
+        if (propertyTypeId)
+            predicates.push({
+                predicate: rddms("propertyTypeId"),
+                objects: [lit(propertyTypeId)]
             });
         const alts = altLabels.get(property.toLowerCase());
         if (alts && alts.length > 0)

@@ -1,0 +1,42 @@
+meta {
+  name: Bind Trusted Assigns
+  type: http
+  seq: 8
+}
+
+post {
+  url: {{host}}/dataspaces/{{seededDataspaceId}}/collaboration
+  body: json
+  auth: none
+}
+
+headers {
+  data-partition-id: {{data-partition-id}}
+  Authorization: Bearer {{access_token}}
+}
+
+body:json {
+  {}
+}
+
+script:pre-request {
+  req.setBody({ project: bru.getVar("collabProject"), membership: "trusted", uris: [bru.getVar("collabUri")] });
+}
+
+docs {
+  Same request as C06 with an explicit `project`: the records now exist in
+  the catalog, so they are assigned to the project (PWS POST
+  /projects/{id}/resources). Idempotent: the project is resolved, not
+  re-created.
+}
+
+tests {
+  test("status is 200, project reused, ids assigned", function () {
+    expect(res.getStatus()).to.equal(200);
+    const b = res.getBody();
+    expect(b.created).to.equal(false);
+    expect(b.project).to.equal(bru.getVar("collabProject"));
+    expect(b.membership).to.equal("trusted");
+    expect(b.assigned).to.have.members(JSON.parse(bru.getVar("collabMissing")));
+  });
+}

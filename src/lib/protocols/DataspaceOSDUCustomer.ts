@@ -17,6 +17,7 @@
 import { BaseHandler } from "../common/BaseHandler";
 import { ETPCore } from "../common/ETPCore";
 import {
+  ArrayResponseHandler,
   MapResponseHandler,
   SuccessMapResponseHandler
 } from "../common/ResponseHandlers";
@@ -29,6 +30,31 @@ const Core = Energistics.Etp.v12.Protocol.Core;
 const PROTOCOL = Energistics.Etp.v12.Datatypes.Protocol;
 
 export type Dataspace = Energistics.Etp.v12.Datatypes.Object.Dataspace;
+export type RemoteServer = Energistics.Etp.v12.Datatypes.Object.RemoteServer;
+export type TableData = Energistics.Etp.v12.Datatypes.Object.TableData;
+
+/**
+ * Store-side timeouts of `CopyDataspaceToRemote` (sent in `extraData`).
+ * Omitted values use the store defaults: 10 s for `timeoutMs`, and
+ * max(`timeoutMs`, 600 s) for `commitTimeoutMs`.
+ */
+export type CopyDataspaceToRemoteOptions = {
+  /** Connect and per-part timeout towards the target (`timeout_ms`) */
+  timeoutMs?: number;
+  /** Timeout of the final commit on the target, which may upgrade the copy (`commit_timeout_ms`) */
+  commitTimeoutMs?: number;
+};
+
+/**
+ * `TableData.copyStatus` values streamed by `CopyDataspaceFromRemote` and
+ * `CopyDataspaceToRemote`
+ * (open-etp-server `SpaceStreamStatus`).
+ */
+export enum DataspaceCopyStatus {
+  Failed = 0,
+  Ongoing = 1,
+  Done = 2
+}
 
 /**
  * Implementation of client for DataspaceOSDU protocol
@@ -41,6 +67,7 @@ export class DataspaceOSDUCustomer extends BaseHandler {
   private readonly sessionManager: ETPCore;
   private readonly dataSpaceResults;
   private readonly successResolve;
+  private readonly remoteCopyResults: ArrayResponseHandler<TableData>;
 
   constructor(sessionManager: ETPCore) {
     super(sessionManager);
@@ -53,6 +80,9 @@ export class DataspaceOSDUCustomer extends BaseHandler {
     this.successResolve = new SuccessMapResponseHandler(
       sessionManager.responseTimeoutPeriod
     );
+    this.remoteCopyResults = new ArrayResponseHandler<TableData>(
+      sessionManager.responseTimeoutPeriod
+    );
   }
 
   public handleMessage(
@@ -62,6 +92,9 @@ export class DataspaceOSDUCustomer extends BaseHandler {
       | Energistics.Etp.v12.Protocol.DataspaceOSDU.CopyDataspacesContentResponse
       | Energistics.Etp.v12.Protocol.DataspaceOSDU.LockDataspacesResponse
       | Energistics.Etp.v12.Protocol.DataspaceOSDU.CopyToDataspaceResponse
+      | Energistics.Etp.v12.Protocol.DataspaceOSDU.CopyDataspaceFromRemoteResponse
+      | Energistics.Etp.v12.Protocol.DataspaceOSDU.PutDataspaceInfoResponse
+      | Energistics.Etp.v12.Protocol.DataspaceOSDU.CopyDataspaceToRemoteResponse
       | Energistics.Etp.v12.Protocol.Core.ProtocolException
   ): void {
     if (messageHeader.protocol === PROTOCOL.DataspaceOSDU) {
@@ -107,6 +140,42 @@ export class DataspaceOSDUCustomer extends BaseHandler {
             messageHeader,
             (
               messageBody as Energistics.Etp.v12.Protocol.DataspaceOSDU.CopyToDataspaceResponse
+            ).success
+          );
+          break;
+        }
+        case dataSpaceOSDU.MsgCopyDataspaceFromRemoteResponse: {
+          this.logTrace(
+            `Received DataspaceOSDU.CopyDataspaceFromRemoteResponse message for ${messageHeader.correlationId}.`
+          );
+          this.remoteCopyResults.onResponse(
+            messageHeader,
+            (
+              messageBody as Energistics.Etp.v12.Protocol.DataspaceOSDU.CopyDataspaceFromRemoteResponse
+            ).tableData
+          );
+          break;
+        }
+        case dataSpaceOSDU.MsgCopyDataspaceToRemoteResponse: {
+          this.logTrace(
+            `Received DataspaceOSDU.CopyDataspaceToRemoteResponse message for ${messageHeader.correlationId}.`
+          );
+          this.remoteCopyResults.onResponse(
+            messageHeader,
+            (
+              messageBody as Energistics.Etp.v12.Protocol.DataspaceOSDU.CopyDataspaceToRemoteResponse
+            ).tableData
+          );
+          break;
+        }
+        case dataSpaceOSDU.MsgPutDataspaceInfoResponse: {
+          this.logTrace(
+            `Received DataspaceOSDU.PutDataspaceInfoResponse message for ${messageHeader.correlationId}.`
+          );
+          this.successResolve.onResponse(
+            messageHeader,
+            (
+              messageBody as Energistics.Etp.v12.Protocol.DataspaceOSDU.PutDataspaceInfoResponse
             ).success
           );
           break;
@@ -272,6 +341,143 @@ export class DataspaceOSDUCustomer extends BaseHandler {
   }
 
   /**
+   * Update the custom data (xdata) of existing dataspaces
+   * (`PutDataspaceInfo`). Only `uri` and `customData` of each entry are used
+   * by the store. By default the given entries are merged into the existing
+   * custom data (new keys added, existing keys replaced, others kept); with
+   * `override` the custom data is replaced by the given entries.
+   *
+   * @param {Dataspace[]} dataspaces Dataspaces to update
+   * @param {boolean} [override=false] Replace instead of merge
+   * @returns {Promise<Energistics.Etp.v12.Datatypes.ErrorInfo[]>} One entry per dataspace, in input order (code 0 on success)
+   * @memberof DataspaceOSDUCustomer
+   */
+  public putDataspaceInfo(
+    dataspaces: Dataspace[],
+    override = false
+  ): Promise<Energistics.Etp.v12.Datatypes.ErrorInfo[]> {
+    const header = this.sessionManager.createFinalMessageHeader(
+      PROTOCOL.DataspaceOSDU,
+      dataSpaceOSDU.MsgPutDataspaceInfo,
+      BigInt(0)
+    );
+    const entries = new Map<string, Dataspace>();
+    const keys: string[] = [];
+    dataspaces.forEach(d => {
+      const key = encodeURI(d.uri);
+      entries.set(key, d);
+      keys.push(key);
+    });
+    const putDataspaceInfo: Energistics.Etp.v12.Protocol.DataspaceOSDU.PutDataspaceInfo =
+      {
+        dataspaces: entries,
+        override
+      };
+    this.logTrace(
+      `Sending DataspaceOSDU.PutDataspaceInfo message ${header.messageId}.`
+    );
+    return this.successResolve.waitForRequest(
+      this.sessionManager.send(header, putDataspaceInfo),
+      keys
+    );
+  }
+
+  /**
+   * Ask the connected store to pull the whole content of a dataspace from
+   * another open-etp-server (`CopyDataspaceFromRemote`, action `trigger`).
+   * The store opens its own ETP session to `sourceServer.sourceServer` with
+   * `sourceServer.sourceJwt`, streams the source tables into the (existing,
+   * empty) target dataspace and answers one {@link TableData} part per
+   * completed table; the resolved array lists those parts in stream order.
+   *
+   * @param {string} targetDataspacePath Path of the local target dataspace
+   * @param {RemoteServer} sourceServer Remote store + dataspace to pull from
+   * @param {number} [timeoutMs] Store-side connect/stream timeout (`extraData.timeout_ms`)
+   * @returns {Promise<TableData[]>} One entry per copied table
+   * @memberof DataspaceOSDUCustomer
+   */
+  public copyDataspaceFromRemote(
+    targetDataspacePath: string,
+    sourceServer: RemoteServer,
+    timeoutMs?: number
+  ): Promise<TableData[]> {
+    const header = this.sessionManager.createFinalMessageHeader(
+      PROTOCOL.DataspaceOSDU,
+      dataSpaceOSDU.MsgCopyDataspaceFromRemote,
+      BigInt(0)
+    );
+    const extraData = new Map<string, string>();
+    if (timeoutMs !== undefined) {
+      extraData.set("timeout_ms", String(Math.trunc(timeoutMs)));
+    }
+    const copyFromRemote: Energistics.Etp.v12.Protocol.DataspaceOSDU.CopyDataspaceFromRemote =
+      {
+        action: "trigger",
+        dataspacePath: targetDataspacePath,
+        sourceServer,
+        extraData
+      };
+    this.logTrace(
+      `Sending DataspaceOSDU.CopyDataspaceFromRemote message ${header.messageId}.`
+    );
+    return this.remoteCopyResults.waitForRequest(
+      this.sessionManager.send(header, copyFromRemote)
+    );
+  }
+
+  /**
+   * Ask the connected store to push the whole content of one of its
+   * dataspaces to another open-etp-server (`CopyDataspaceToRemote`, action
+   * `trigger`). The store opens its own ETP session to the target with
+   * `targetServer.sourceJwt`, streams its tables into the (existing, empty)
+   * target dataspace in one target transaction, then commits. Note that the
+   * `RemoteServer` fields are named `source*` but describe the **target**.
+   * The resolved array lists one {@link TableData} (`tableName`,
+   * `copyStatus`, no data) per table acknowledged by the target.
+   *
+   * @param {string} sourceDataspacePath Path of the local dataspace to send
+   * @param {RemoteServer} targetServer Target store URL, credentials, partition and dataspace path
+   * @param {CopyDataspaceToRemoteOptions} [options] Store-side timeouts
+   * @returns {Promise<TableData[]>} One entry per copied table
+   * @memberof DataspaceOSDUCustomer
+   */
+  public copyDataspaceToRemote(
+    sourceDataspacePath: string,
+    targetServer: RemoteServer,
+    options: CopyDataspaceToRemoteOptions = {}
+  ): Promise<TableData[]> {
+    const header = this.sessionManager.createFinalMessageHeader(
+      PROTOCOL.DataspaceOSDU,
+      dataSpaceOSDU.MsgCopyDataspaceToRemote,
+      BigInt(0)
+    );
+    const extraData = new Map<string, string>();
+    if (options.timeoutMs !== undefined) {
+      extraData.set("timeout_ms", String(Math.trunc(options.timeoutMs)));
+    }
+    if (options.commitTimeoutMs !== undefined) {
+      extraData.set(
+        "commit_timeout_ms",
+        String(Math.trunc(options.commitTimeoutMs))
+      );
+    }
+    const copyToRemote: Energistics.Etp.v12.Protocol.DataspaceOSDU.CopyDataspaceToRemote =
+      {
+        action: "trigger",
+        dataspacePath: sourceDataspacePath,
+        targetServer,
+        extraData,
+        tableData: []
+      };
+    this.logTrace(
+      `Sending DataspaceOSDU.CopyDataspaceToRemote message ${header.messageId}.`
+    );
+    return this.remoteCopyResults.waitForRequest(
+      this.sessionManager.send(header, copyToRemote)
+    );
+  }
+
+  /**
    * On receiving a DataspaceOSDU.ProtocolException message, attempt to process it
    *
    * @private
@@ -291,6 +497,9 @@ export class DataspaceOSDUCustomer extends BaseHandler {
       return;
     }
     if (this.dataSpaceResults.onException(header, message)) {
+      return;
+    }
+    if (this.remoteCopyResults.onException(header, message)) {
       return;
     }
     // getDataspace is not multipart, so no need to attempt processing errors

@@ -201,7 +201,7 @@ export class Activity23OSDU
       /**
        * The relationship to a parent project acting as a parent activity.
        */
-      ParentProjectID: undefined,
+      ParentProjectID: context.parentProjectReference(),
       /**
        * The activity or activities feeding results into this activity instance.
        */

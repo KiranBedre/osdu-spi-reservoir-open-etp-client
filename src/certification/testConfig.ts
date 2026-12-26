@@ -1,12 +1,15 @@
 import fs from "fs";
+import path from "path";
 import Logger from "bunyan";
 import { Energistics } from "../lib/common/Etp12";
 
 export const logger = Logger.createLogger({ name: "Certification" });
 
 // Read configuration from json file provided as argument
-const fileName = process.argv[2];
-if (!fileName || !fs.existsSync(fileName)) {
+// The config path is an operator-supplied CLI argument (not request data);
+// normalise it and require a regular file before reading.
+const fileName = process.argv[2] ? path.resolve(process.argv[2]) : undefined;
+if (!fileName || !fs.existsSync(fileName) || !fs.statSync(fileName).isFile()) {
   logger.error("Usage: npm run certification <config_file>");
   process.exit(1);
 }

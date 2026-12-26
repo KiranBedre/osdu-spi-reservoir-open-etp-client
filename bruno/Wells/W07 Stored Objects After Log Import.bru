@@ -1,0 +1,45 @@
+meta {
+  name: W07 Stored Objects After Log Import
+  type: http
+  seq: 7
+}
+
+get {
+  url: {{host}}/dataspaces/{{wellsDataspaceId}}/resources/all
+  body: none
+  auth: none
+}
+
+headers {
+  data-partition-id: {{data-partition-id}}
+  Authorization: Bearer {{access_token}}
+}
+
+docs {
+  T-W1.4 oracle. The Wells dataspace (W00, unshared with other folders) already
+  holds the alias-less Well / Wellbore / Trajectory written by seq 3-4, so after
+  W06 there must be exactly 2 Wells, 2 Wellbores and 1 ChannelSet.
+}
+
+tests {
+    // type -> number of stored objects, from the flat resource list
+    function countByType(body) {
+      const counts = {};
+      for (const r of body) {
+        const m = /\/([A-Za-z0-9]+\.[A-Za-z0-9_]+)\(/.exec(r.uri);
+        if (m) { counts[m[1]] = (counts[m[1]] || 0) + 1; }
+      }
+      return counts;
+    }
+
+  test("status is 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+
+  test("one Well, Wellbore and ChannelSet added by the WDMS import", function () {
+    const counts = countByType(res.getBody());
+    expect(counts["witsml21.Well"] || 0, "witsml21.Well").to.equal(2);
+    expect(counts["witsml21.Wellbore"] || 0, "witsml21.Wellbore").to.equal(2);
+    expect(counts["witsml21.ChannelSet"] || 0, "witsml21.ChannelSet").to.equal(1);
+  });
+}

@@ -8,8 +8,15 @@ import { getPropertyFromMnemonic, isKnownPwlsProperty } from "./PwlsCurveCatalog
 
 import { Data, WellLog, Curves } from "./Generated/work-product-component/WellLog.1.3.0";
 
+/** A `witsml21.Log` (ChannelSet[] children) or a stand-alone `witsml21.ChannelSet`. */
+export type WitsmlLogLike = SimpleJson<witsml21.Log> | SimpleJson<witsml21.ChannelSet>;
+
 /**
- * Extract OSDU WellLog WPC information from WITSML Log
+ * Extract OSDU WellLog WPC information from a WITSML Log or ChannelSet. Both
+ * map to one WellLog record: a Log contributes the curves of all its
+ * ChannelSets, a stand-alone ChannelSet (the shape the WDMS import writes)
+ * contributes its own Channels. An `osdu` alias on the object is the record
+ * id (round trip of an imported WellLog back to its catalog record).
  *
  * @export
  * @class WitsmlWellLogOSDU
@@ -17,17 +24,17 @@ import { Data, WellLog, Curves } from "./Generated/work-product-component/WellLo
  * @implements {WellLog}
  */
 export class WitsmlWellLogOSDU
-  extends ResqmlWorkProductComponent<SimpleJson<witsml21.Log>>
+  extends ResqmlWorkProductComponent<WitsmlLogLike>
   implements WellLog {
   public data: Data = {};
 
-  constructor(xml: SimpleJson<witsml21.Log>, context: OSDUContext) {
+  constructor(xml: WitsmlLogLike, context: OSDUContext) {
     super(xml, context, "WellLog.1.3.0");
   }
 
   public async initData(
     ReservoirDMSUrl: string,
-    xml: SimpleJson<witsml21.Log>,
+    xml: WitsmlLogLike,
     client: ResqmlClient
   ): Promise<WitsmlWellLogOSDU> {
     const context = this.__context;
@@ -65,16 +72,19 @@ export class WitsmlWellLogOSDU
   }
 
   /**
-   * Build WellLog Curves[] from WITSML ChannelSet/Channel structure.
+   * Build WellLog Curves[] from the WITSML ChannelSet/Channel structure of a
+   * Log (its ChannelSets) or of a single ChannelSet (itself).
    * Resolves curve mnemonics to PWLS v4 standard property names where possible.
    */
   private static buildCurves(
-    xml: SimpleJson<witsml21.Log>,
+    xml: WitsmlLogLike,
     context: OSDUContext
   ): Curves[] | undefined {
     const curves: Curves[] = [];
 
-    const channelSets = (xml as any).ChannelSet;
+    const channelSets = Array.isArray((xml as any).ChannelSet)
+      ? (xml as any).ChannelSet
+      : Array.isArray((xml as any).Channel) ? [xml] : undefined;
     if (!Array.isArray(channelSets)) return undefined;
 
     for (const cs of channelSets) {
@@ -129,7 +139,7 @@ export class WitsmlWellLogOSDU
 
 export const WitsmlWellLogManifest = async (
   uri: string,
-  xml: SimpleJson<witsml21.Log>,
+  xml: WitsmlLogLike,
   context: OSDUContext,
   client: ResqmlClient
 ): Promise<WitsmlWellLogOSDU> =>

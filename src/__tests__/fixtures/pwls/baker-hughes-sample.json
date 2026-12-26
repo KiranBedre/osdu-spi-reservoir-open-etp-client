@@ -1,0 +1,86 @@
+{
+ "$comment": "Subset of pwls-curve-catalog catalog/Baker/curve_mappings.json at 536dc409231cbd56b578fb821a7a3c9ca250c1f4 (Apache-2.0), test fixture only - NOT bundled with the client.",
+ "schemaVersion": "1.0.0",
+ "LastUpdated": "2026-11-02",
+ "Company Code": 15,
+ "Company Name": "Baker Hughes Inteq",
+ "data": [
+  {
+   "Curve Mnemonic": "CCL",
+   "Property Kind": "electric potential",
+   "Quantity Class": "electric potential difference",
+   "LIS Curve Mnemonic": "CCL",
+   "Curve Description": "Casing collar locator"
+  },
+  {
+   "Curve Mnemonic": "COMP",
+   "Property Kind": "reservoir fluid compressibility",
+   "Quantity Class": "reciprocal pressure",
+   "LIS Curve Mnemonic": "",
+   "Curve Description": "Compressibility"
+  },
+  {
+   "Curve Mnemonic": "DPRS",
+   "Property Kind": "pressure rate",
+   "Quantity Class": "pressure per time",
+   "LIS Curve Mnemonic": "DPRS",
+   "Curve Description": "Differential pressure"
+  },
+  {
+   "Curve Mnemonic": "DTEMP",
+   "Property Kind": "temperature",
+   "Quantity Class": "temperature interval per length",
+   "LIS Curve Mnemonic": "",
+   "Curve Description": "Differential temperature"
+  },
+  {
+   "Curve Mnemonic": "GR",
+   "Property Kind": "gamma ray",
+   "Quantity Class": "api gamma ray",
+   "LIS Curve Mnemonic": "GR",
+   "Curve Description": "Gamma ray"
+  },
+  {
+   "Curve Mnemonic": "MI",
+   "Property Kind": "electric current",
+   "Quantity Class": "electric current",
+   "LIS Curve Mnemonic": "MI",
+   "Curve Description": "Motor Current"
+  },
+  {
+   "Curve Mnemonic": "NEU",
+   "Property Kind": "count rate",
+   "Quantity Class": "frequency",
+   "LIS Curve Mnemonic": "NEU",
+   "Curve Description": "Single detector neutron"
+  },
+  {
+   "Curve Mnemonic": "TEMP",
+   "Property Kind": "temperature",
+   "Quantity Class": "thermodynamic temperature",
+   "LIS Curve Mnemonic": "TEMP",
+   "Curve Description": "Temperature"
+  },
+  {
+   "Curve Mnemonic": "TEMP",
+   "Property Kind": "temperature",
+   "Quantity Class": "thermodynamic temperature",
+   "LIS Curve Mnemonic": "",
+   "Curve Description": "Transducer Temperature - Memory"
+  },
+  {
+   "Curve Mnemonic": "TEMP",
+   "Property Kind": "temperature",
+   "Quantity Class": "temperature interval",
+   "LIS Curve Mnemonic": "",
+   "Curve Description": "Temperature"
+  },
+  {
+   "Curve Mnemonic": "TEMP",
+   "Property Kind": "temperature",
+   "Quantity Class": "thermodynamic temperature",
+   "LIS Curve Mnemonic": "TEMP",
+   "Curve Description": "Temperature"
+  }
+ ]
+}
