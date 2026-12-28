@@ -1,0 +1,52 @@
+meta {
+  name: A17 Put Array Binary Subarray
+  type: http
+  seq: 17
+}
+
+put {
+  url: {{host}}/dataspaces/{{testDataspaceId}}/resources/arrays?dataObjectType=eml20.obj_EpcExternalPartReference&guid={{ext_guid}}&pathInResource={{bin_array_path_encoded}}&arrayType=Int8Array&dimensions=2&dimensions=4&starts=1&starts=0&counts=1&counts=4
+  body: text
+  auth: none
+}
+
+params:query {
+  dataObjectType: eml20.obj_EpcExternalPartReference
+  guid: {{ext_guid}}
+  pathInResource: {{bin_array_path_encoded}}
+  arrayType: Int8Array
+  dimensions: 2
+  dimensions: 4
+  starts: 1
+  starts: 0
+  counts: 1
+  counts: 4
+}
+
+headers {
+  data-partition-id: {{data-partition-id}}
+  Authorization: Bearer {{access_token}}
+  Content-Type: application/octet-stream
+}
+
+body:text {
+  WXYZ
+}
+
+docs {
+  Octet-stream `PUT …/resources/arrays` with `starts` + `counts` (repeated per dimension, like
+  `dimensions`): overwrite the second row of the 2x4 Int8 array with the four
+  bytes "WXYZ" (87..90). The body length must equal the product of `counts`
+  times the element size (4 x 1 byte). The read-back fetches the whole array
+  as raw bytes.
+}
+
+tests {
+  test("status is 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+
+  test("store accepted the binary subarray", function () {
+    expect(res.getBody()).to.deep.equal([true]);
+  });
+}

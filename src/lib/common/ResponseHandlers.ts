@@ -997,6 +997,13 @@ export class SuccessMapResponseHandler extends ResponseHandler<{
     }
 
     messages.forEach((value, key) => {
+      // On partial success the store sends the ProtocolException (non-final)
+      // before the response, which may also list the failed keys (e.g.
+      // PutDataspaceInfo answers "false"): keep the recorded error.
+      const previous = request.results.get(key);
+      if (previous && previous.code !== ErrorCode.IS_OK) {
+        return;
+      }
       request.results.set(key, {
         code: ErrorCode.IS_OK,
         message: value

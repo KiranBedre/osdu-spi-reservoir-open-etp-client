@@ -1,0 +1,38 @@
+meta {
+  name: D3 Reject Delete Of Referenced CRS
+  type: http
+  seq: 3
+}
+
+delete {
+  url: {{host}}/dataspaces/{{testDataspaceId}}/resources/resqml20.obj_LocalDepth3dCrs/{{diagCrsUuid}}
+  body: none
+  auth: none
+}
+
+headers {
+  data-partition-id: {{data-partition-id}}
+  Authorization: Bearer {{access_token}}
+}
+
+docs {
+  Store diagnostics (open-etp-server !617): deleting an object that is still
+  referenced (the _Setup CRS, referenced by the _Setup PointSet) is refused
+  with EINVALID_STATE (412); the reason names the blocked object and each
+  referrer, and nothing is deleted.
+}
+
+tests {
+  test("status is 412", function () {
+    expect(res.getStatus()).to.equal(412);
+  });
+
+  test("description names the referenced CRS and the referring PointSet", function () {
+    const d = res.getBody().description;
+    const ds = bru.getEnvVar("testDataspaceIdRaw");
+    expect(d).to.be.a("string");
+    expect(d).to.include("Cannot delete, still referenced in space " + ds + ":");
+    expect(d).to.include("eml:///dataspace('" + ds + "')/resqml20.obj_LocalDepth3dCrs(" + bru.getVar("diagCrsUuid") + ") is referenced by resqml20.obj_PointSetRepresentation(" + bru.getVar("diagPointSetUuid") + ")");
+    expect(d).to.include("(delete or update the referencing object(s) first, or do both in one transaction)");
+  });
+}

@@ -4,15 +4,15 @@ import { EtpUri, ResqmlClient } from "../client/ResqmlClient";
 
 import { OSDUContext } from "./OsduContext";
 import {
-  ResqmlWorkProductComponent,
-  getGeometries
+  getGeometries,
+  ResqmlWorkProductComponent
 } from "./WorkProductComponent";
 
 import {
   Data,
   FrameOfReferenceMetaDataItem,
   SeismicFault
-} from "./Generated/work-product-component/SeismicFault.1.3.0";
+} from "./Generated/work-product-component/SeismicFault.2.0.0";
 
 /**
  * Extract SeismicFault information from a resqml 2.0 AbstractRepresentation
@@ -25,8 +25,7 @@ export class SeismicFaultOSDU
   extends ResqmlWorkProductComponent<
     SimpleJson<resqml20.AbstractRepresentation>
   >
-  implements SeismicFault
-{
+  implements SeismicFault {
   public data: Data = {};
   public meta?: FrameOfReferenceMetaDataItem[];
 
@@ -40,9 +39,9 @@ export class SeismicFaultOSDU
   private elementCount(xml: SimpleJson<resqml20.AbstractRepresentation>):
     | undefined
     | {
-        Count: number;
-        IndexableElementID: string; //this.reference("IndexableElement", "cells")
-      }[] {
+      Count: number;
+      IndexableElementID: string; //this.reference("IndexableElement", "cells")
+    }[] {
     if (this.__context === undefined) {
       return undefined;
     }
@@ -100,24 +99,13 @@ export class SeismicFaultOSDU
     }
 
     const geometries = getGeometries(xml);
-    let seismicSupport = undefined;
+    let seismicBinGridSupport = undefined;
     for (const p of geometries) {
-      if (p.SeismicCoordinates !== undefined) {
-        seismicSupport = p.SeismicCoordinates.SeismicSupport;
+      if (p.SeismicCoordinates?.$type === "resqml20.Seismic3dCoordinates") {
+        seismicBinGridSupport = p.SeismicCoordinates.SeismicSupport;
       }
     }
-    let BinGridID = undefined;
-    if (
-      seismicSupport !== undefined &&
-      seismicSupport.$type === "resqml20.obj_Grid2dRepresentation"
-    ) {
-      BinGridID = await SeismicFaultOSDU.dorToSrn(
-        ReservoirDMSUrl,
-        seismicSupport,
-        client,
-        context
-      );
-    }
+    const seismicBinGridSrn = await SeismicFaultOSDU.dorToSrn(ReservoirDMSUrl, seismicBinGridSupport, client, context);
 
     const interpretation = xml.RepresentedInterpretation
       ?._data as SimpleJson<resqml20.obj_HorizonInterpretation>;
@@ -126,7 +114,7 @@ export class SeismicFaultOSDU
       ...(await this.AbstractCommonResources(context)),
       ...(await this.AbstractWPCGroupType(ReservoirDMSUrl, context)),
       ...(await this.AbstractWorkProductComponent(xml, context)),
-      BinGridID,
+      BinGridID: seismicBinGridSrn?.includes(":work-product-component--SeismicBinGrid:") ? seismicBinGridSrn : undefined,
       IndexableElementCount: this.elementCount(xml),
       InterpretationID: await SeismicFaultOSDU.dorToSrn(
         ReservoirDMSUrl,
@@ -134,16 +122,16 @@ export class SeismicFaultOSDU
         client,
         context
       ),
-      InterpretationName: interpretation.Citation.Title,
+      InterpretationName: interpretation?.Citation.Title,
       LocalModelCompoundCrsID:
         geometries.length === 0
           ? undefined
           : await SeismicFaultOSDU.dorToSrn(
-              ReservoirDMSUrl,
-              geometries[0].LocalCrs,
-              client,
-              context
-            ),
+            ReservoirDMSUrl,
+            geometries[0].LocalCrs,
+            client,
+            context
+          ),
       RealizationIndex: undefined,
       TimeSeries: undefined,
       Interpreter: xml.Citation.Originator,
@@ -152,6 +140,15 @@ export class SeismicFaultOSDU
       SeismicLineGeometryIDs: undefined,
       SeismicPickingTypeID: undefined,
       SeismicTraceDataIDs: undefined,
+      // RESQML has no "fault sticks" role: it is the default for a PolylineSet that carries no LineRole.
+      RepresentationRole: context.addReferenceData(
+        "RepresentationRole",
+        this.resqmlRoleToOsduRepRole(
+          xml,
+          xml.$type?.includes("PolylineSetRepresentation") ? "FaultSticks" : undefined
+        )
+      ),
+      RepresentationType: ResqmlWorkProductComponent.resqmlRepTypeToOsduRepType(xml.$type, context),
       ExtensionProperties: undefined
     };
 
@@ -174,7 +171,9 @@ export class SeismicFaultOSDU
 
       this.data.SpatialPoint = SpatialPoint;
       this.data.SpatialArea = SpatialArea;
-      this.meta = [FrameOfReferenceCRS];
+      (this.data.DomainTypeID = this.data.DomainTypeID =
+        context.addReferenceData("DomainType", Domain)),
+        (this.meta = [FrameOfReferenceCRS]);
 
       if (this.data.IndexableElementCount === undefined) {
         this.data.IndexableElementCount = [];

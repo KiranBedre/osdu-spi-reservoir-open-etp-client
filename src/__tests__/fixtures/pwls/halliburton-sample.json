@@ -1,0 +1,37 @@
+{
+ "$comment": "Subset of pwls-curve-catalog catalog/Halliburton/curve_mappings.json at 536dc409231cbd56b578fb821a7a3c9ca250c1f4 (Apache-2.0), test fixture only - NOT bundled with the client.",
+ "schemaVersion": "1.0.0",
+ "LastUpdated": "2026-11-09",
+ "Company Code": 280,
+ "Company Name": "Halliburton Logging",
+ "data": [
+  {
+   "Curve Mnemonic": "CCL",
+   "Property Kind": "electric potential",
+   "Quantity Class": "electric potential difference",
+   "LIS Curve Mnemonic": "CCL",
+   "Curve Description": "Casing Collar Locator"
+  },
+  {
+   "Curve Mnemonic": "RHOB",
+   "Property Kind": "bulk density",
+   "Quantity Class": "mass per volume",
+   "LIS Curve Mnemonic": "RHOB",
+   "Curve Description": "Formation Density"
+  },
+  {
+   "Curve Mnemonic": "SP",
+   "Property Kind": "spontaneous potential",
+   "Quantity Class": "electric potential difference",
+   "LIS Curve Mnemonic": "SP",
+   "Curve Description": "Spontaneous Potential"
+  },
+  {
+   "Curve Mnemonic": "TEMP",
+   "Property Kind": "temperature",
+   "Quantity Class": "thermodynamic temperature",
+   "LIS Curve Mnemonic": "",
+   "Curve Description": "Temperature"
+  }
+ ]
+}

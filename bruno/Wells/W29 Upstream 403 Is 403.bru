@@ -1,0 +1,39 @@
+meta {
+  name: W29 Upstream 403 Is 403
+  type: http
+  seq: 29
+}
+
+put {
+  url: {{host}}/dataspaces/{{wellsDataspaceId}}/import/logs
+  body: json
+  auth: none
+}
+
+headers {
+  data-partition-id: {{data-partition-id}}
+  Authorization: Bearer {{access_token}}
+}
+
+body:json {
+  {
+    "id": "osdu:work-product-component--WellLog:SYNTH-LOG-403"
+  }
+}
+
+docs {
+  Non-functional: the stub answers 403 for SYNTH-LOG-403 (the catalog's ACL
+  hides the record from this caller). The gateway passes the caller's
+  authorization outcome through as 403 naming the upstream status - it is not a
+  gateway fault (502) - and stores nothing (W30).
+}
+
+tests {
+  test("status is 403", function () {
+    expect(res.getStatus()).to.equal(403);
+  });
+
+  test("message names the upstream status", function () {
+    expect(JSON.stringify(res.getBody())).to.include("403");
+  });
+}

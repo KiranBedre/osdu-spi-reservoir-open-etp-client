@@ -1,0 +1,55 @@
+meta {
+  name: Bind WIP Creates Project
+  type: http
+  seq: 3
+}
+
+post {
+  url: {{host}}/dataspaces/{{seededDataspaceId}}/collaboration
+  body: json
+  auth: none
+}
+
+headers {
+  data-partition-id: {{data-partition-id}}
+  Authorization: Bearer {{access_token}}
+}
+
+body:json {
+  {}
+}
+
+script:pre-request {
+  req.setBody({ membership: "wip", uris: [bru.getVar("collabUri")] });
+}
+
+docs {
+  POST /dataspaces/{id}/collaboration with membership=wip and no project:
+  the deterministic CollaborationProject of the dataspace is created in PWS
+  (stub answers 201) and the selected object is ingested under its namespace
+  (Storage PUT carries x-collaboration: id=<Namespace>,application=rddms).
+}
+
+tests {
+  test("status is 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+
+  test("project created with a uuid namespace and a well-formed header", function () {
+    const b = res.getBody();
+    expect(b.created).to.equal(true);
+    expect(b.membership).to.equal("wip");
+    expect(b.project).to.match(/^osdu:master-data--CollaborationProject:[0-9a-f-]{36}$/);
+    expect(b.collaborationId).to.match(/^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    expect(b.collaboration).to.equal("id=" + b.collaborationId + ",application=rddms");
+    expect(b.record.data.Namespace).to.equal(b.collaborationId);
+    bru.setVar("collabProject", b.project);
+    bru.setVar("collabId", b.collaborationId);
+  });
+
+  test("WIP ingest wrote records", function () {
+    const ing = res.getBody().ingestion;
+    expect(ing.status).to.not.equal("failed");
+    expect(ing.recordCount).to.be.greaterThan(0);
+  });
+}

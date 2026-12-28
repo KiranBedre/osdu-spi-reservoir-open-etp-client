@@ -1,0 +1,27 @@
+meta {
+  name: W21 Reset Stub Call Log
+  type: http
+  seq: 21
+}
+
+delete {
+  url: {{wdmsStubHost}}/_stub/calls
+  body: none
+  auth: none
+}
+
+headers {
+  data-partition-id: {{data-partition-id}}
+  Authorization: Bearer {{access_token}}
+}
+
+docs {
+  T-W1.7 setup: clear the stub call log so W22 can prove which WDMS collections
+  were (not) consulted.
+}
+
+tests {
+  test("status is 204", function () {
+    expect(res.getStatus()).to.equal(204);
+  });
+}

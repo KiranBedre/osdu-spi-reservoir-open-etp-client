@@ -1,0 +1,45 @@
+meta {
+  name: G2 Put CRS Again Is Idempotent
+  type: http
+  seq: 2
+}
+
+put {
+  url: {{host}}/dataspaces/{{testDataspaceId}}/import/crs
+  body: json
+  auth: none
+}
+
+headers {
+  data-partition-id: {{data-partition-id}}
+  Authorization: Bearer {{access_token}}
+}
+
+body:json {
+  {
+    "epsgProjected": 23031,
+    "boundCtEpsg": 1612,
+    "epsgVertical": 5714,
+    "domain": "depth",
+    "title": "a different title does not change the identity"
+  }
+}
+
+docs {
+  Same identity as G1 expressed as EPSG fields instead of OSDU ids: must resolve
+  to the SAME uuid and write nothing (created=false, objects=0).
+}
+
+tests {
+  test("status is 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+
+  test("finds the CRS written by G1", function () {
+    const b = res.getBody();
+    expect(b.uuid).to.equal(bru.getVar("geomCrsUuid"));
+    expect(b.created).to.equal(false);
+    expect(b.objects).to.equal(0);
+    expect(b.osduCrsId).to.equal("BoundProjected:EPSG::23031_EPSG::1612");
+  });
+}

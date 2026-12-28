@@ -1,0 +1,113 @@
+meta {
+  name: Put Seed Grid
+  type: http
+  seq: 1
+}
+
+put {
+  url: {{host}}/dataspaces/{{testDataspaceId}}/resources
+  body: json
+  auth: none
+}
+
+headers {
+  data-partition-id: {{data-partition-id}}
+  Authorization: Bearer {{access_token}}
+}
+
+script:pre-request {
+  function uuid() {
+    return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function(c) {
+      var r = Math.random() * 16 | 0;
+      var v = c === 'x' ? r : (r & 0x3 | 0x8);
+      return v.toString(16);
+    });
+  }
+  ["gridsGridUuid", "gridsProxyUuid"].forEach(function (k) { bru.setVar(k, uuid()); });
+  req.setBody(
+  [
+    {
+      "$type": "eml20.obj_EpcExternalPartReference",
+      "Uuid": bru.getVar("gridsProxyUuid"),
+      "SchemaVersion": "2.0.0.20140822",
+      "Citation": {
+        "Title": "Hdf Proxy",
+        "Originator": "rddms-sdk",
+        "Creation": "2026-11-23T11:35:35.730Z",
+        "Format": "rddms-sdk"
+      },
+      "MimeType": "application/x-hdf5"
+    },
+    {
+      "$type": "resqml20.obj_IjkGridRepresentation",
+      "Uuid": bru.getVar("gridsGridUuid"),
+      "SchemaVersion": "2.0.0.20140822",
+      "Citation": {
+        "Title": "Bruno IJK grid",
+        "Originator": "rddms-sdk",
+        "Creation": "2026-11-23T11:35:35.756Z",
+        "Format": "rddms-sdk"
+      },
+      "Nk": 1,
+      "Ni": 2,
+      "Nj": 2,
+      "Geometry": {
+        "$type": "resqml20.IjkGridGeometry",
+        "LocalCrs": {
+          "$type": "eml20.DataObjectReference",
+          "ContentType": "application/x-resqml+xml;version=2.0;type=obj_LocalDepth3dCrs",
+          "Title": "obj_LocalDepth3dCrs",
+          "UUID": bru.getVar("seedCrsUuid")
+        },
+        "KDirection": "down",
+        "PillarGeometryIsDefined": {
+          "$type": "resqml20.BooleanConstantArray",
+          "Value": true,
+          "Count": 9
+        },
+        "PillarShape": "straight",
+        "CellGeometryIsDefined": {
+          "$type": "resqml20.BooleanConstantArray",
+          "Value": true,
+          "Count": 4
+        },
+        "GridIsRighthanded": true,
+        "Points": {
+          "$type": "resqml20.Point3dHdf5Array",
+          "Coordinates": {
+            "$type": "eml20.Hdf5Dataset",
+            "PathInHdfFile": "/RESQML/" + bru.getVar("gridsGridUuid") + "/points",
+            "HdfProxy": {
+              "$type": "eml20.DataObjectReference",
+              "ContentType": "application/x-resqml+xml;version=2.0;type=obj_EpcExternalPartReference",
+              "Title": "Hdf Proxy",
+              "UUID": bru.getVar("gridsProxyUuid")
+            }
+          }
+        }
+      }
+    }
+  ]
+  );
+}
+
+docs {
+  Seeds the 2x2x1 IjkGridRepresentation the rest of the folder binds to, through
+  the generic PUT /resources. The body is the verbatim output of the SDK builders
+  (`buildHdfProxy` + `buildIjkGrid(parseGrdecl(deck))`): GRDECL -> RESQML
+  conversion is a sender-side concern (SDK builders), not a gateway route, so the
+  legacy `PUT /grids?format=grdecl` import lane was removed in M28. The CRS comes
+  from Discover Seed CRS (dangling references are rejected on auto-commit); the
+  EpcExternalPartReference is written in the same batch because it is the array
+  container of the points array written by Put Seed Grid Arrays.
+}
+
+tests {
+  test("status is 200 or 201", function () {
+    expect(res.getStatus()).to.be.oneOf([200, 201]);
+  });
+
+  test("store accepted the objects (body is true)", function () {
+    expect(res.getBody()).to.equal(true);
+  });
+}

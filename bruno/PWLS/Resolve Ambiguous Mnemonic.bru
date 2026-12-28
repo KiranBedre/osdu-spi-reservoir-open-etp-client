@@ -1,0 +1,39 @@
+meta {
+  name: Resolve Ambiguous Mnemonic
+  type: http
+  seq: 8
+}
+
+get {
+  url: {{host}}/vocab/pwls?mnemonic=CCL
+  body: none
+  auth: none
+}
+
+params:query {
+  mnemonic: CCL
+}
+
+headers {
+  data-partition-id: {{data-partition-id}}
+  Authorization: Bearer {{access_token}}
+}
+
+docs {
+  After `Load Vendor Catalog`, `CCL` is mapped by two vendors to different
+  properties: no hint -> `matchedVia: ambiguous` with the candidates listed.
+}
+
+tests {
+  test("status is 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+  test("reported as ambiguous with both candidates", function () {
+    const b = res.getBody();
+    expect(b.matchedVia).to.equal("ambiguous");
+    expect(b.candidates).to.be.an("array");
+    const vendors = b.candidates.map(c => c.vendor);
+    expect(vendors).to.include("Bruno Vendor");
+    expect(vendors).to.include("Schlumberger");
+  });
+}

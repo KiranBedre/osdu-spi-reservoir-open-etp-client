@@ -20,13 +20,14 @@ import {
 } from "./Generated/manifest/Manifest.1.0.0";
 
 import { osduUrl } from "../common/config";
+import { osduPersistableReference, osduProjectedCrsCode } from "../common/boundCrs";
 import {
   getPropertyTypeIDFromResqmlAlias,
   PropertyTypesIds
 } from "./PropertyTypes";
 
-import fetch, { HeadersInit, RequestInit } from "node-fetch";
-import { assertSafeOutboundUrl } from "../common/SafeFetch";
+import { safeFetch } from "../common/SafeFetch";
+import { OsduRecordScope, scopeOfRecordId } from "./CollaborationScope";
 
 export type OSDUResourceType = {
   acl: AccessControlList;
@@ -166,7 +167,26 @@ export class OSDUContext {
   public schemaCompat?: boolean;
   public useDataArrayForManifest: boolean = false;
   public bearer?: string;
+  /**
+   * Normalised `x-collaboration` value (`id=<uuid>,application=<name>`), set
+   * only when the caller explicitly works inside an OSDU collaboration
+   * project. Sent on `collaboration`-scoped requests only — see
+   * {@link fetchOSDUResponse} and CollaborationScope.ts for the rule.
+   */
   public collaboration?: string;
+  /**
+   * Record id of the `master-data--CollaborationProject` the build works in,
+   * known only when the caller resolved the dataspace's project binding
+   * (collaboration is on demand, never implied by the dataspace). When set,
+   * Activity records state it as `ParentProjectID`; otherwise the field is
+   * absent.
+   */
+  public collaborationProject?: string;
+
+  /** `ParentProjectID` of an Activity record: the bound project, or absent. */
+  public parentProjectReference(): string | undefined {
+    return this.collaborationProject ? `${this.collaborationProject}:` : undefined;
+  }
   public generateLineageActivity: boolean = true;
 
   public created: Map<string, OSDUResourceType> = new Map();
@@ -179,30 +199,11 @@ export class OSDUContext {
    */
   private osduVersionCache = new Map<string, Promise<number | undefined>>();
 
-  /**
-   * Memoized spatial info (SpatialPoint/SpatialArea/CRS meta) keyed by
-   * supporting-representation URI. Multiple properties that share the same
-   * supporting representation resolve to identical geometry, so the (array
-   * reading) bbox computation is done once and reused instead of once per
-   * property. The value is the in-flight/settled Promise so that properties
-   * converted concurrently still share a single computation instead of each
-   * starting its own array read.
-   */
-  public repSpatialInfo: Map<
-    string,
-    Promise<{
-      SpatialPoint?: unknown;
-      SpatialArea?: unknown;
-      meta?: unknown[];
-    }>
-  > = new Map();
-
-  public projectedCRS: Map<string, CoordinateReferenceSystem> = new Map();
-  public boundedCRS: Map<string, CoordinateReferenceSystem> = new Map();
+  public cachedProjectedCRSs: Map<string, CoordinateReferenceSystem> =
+    new Map();
+  public cachedBoundCRSs: Map<string, CoordinateReferenceSystem> = new Map();
 
   public osduUrl: string = osduUrl;
-
-  public spatialPoint?: AbstractSpatialLocation = undefined;
 
   public rddmsId: string;
 
@@ -248,8 +249,7 @@ export class OSDUContext {
     // id that downstream services (e.g. the Osdu_ingest DAG CRS validation)
     // reject. Preserve literal colons while still escaping other unsafe chars.
     const encodedValue = encodeURIComponent(value).replace(/%3A/g, ":");
-    const ref = `${this.partition
-      }:reference-data--${referenceType}:${encodedValue}:`;
+    const ref = `${this.partition}:reference-data--${referenceType}:${encodedValue}:`;
     if (referenceType !== "PropertyType" || PropertyTypesIds.has(value)) {
       // Do not create reference for Standards Resqml PropertyTypes
       this.references.add(ref);
@@ -258,22 +258,30 @@ export class OSDUContext {
   }
 
   /**
-   * Find projected CRS with corresponding EPSG code
+   * Find the catalog record of a projected CRS by EPSG code. With a
+   * datum-transformation code the deterministic bound record
+   * `BoundProjected:EPSG::<p>_EPSG::<ct>` is fetched instead.
    *
    * @param {number} epsgCode
+   * @param {number} [transformationEpsg] CT EPSG code (bound CRS)
    * @return {(Promise<CoordinateReferenceSystem | undefined>)}
    * @memberof OSDUContext
    */
   public async findProjectedEPSGCrs(
-    epsgCode: number
+    epsgCode: number,
+    transformationEpsg?: number
   ): Promise<CoordinateReferenceSystem | undefined> {
-    const id = `${this.partition}:reference-data--CoordinateReferenceSystem:Projected:EPSG::${epsgCode}`;
-    const eCRS = this.projectedCRS.get(id);
+    const id = `${this.partition}:reference-data--CoordinateReferenceSystem:${osduProjectedCrsCode(epsgCode, transformationEpsg)}`;
+    const cache =
+      transformationEpsg === undefined
+        ? this.cachedProjectedCRSs
+        : this.cachedBoundCRSs;
+    const eCRS = cache.get(id);
     if (eCRS !== undefined) {
       return eCRS;
     }
 
-    // The record id is fully deterministic from the EPSG code, so fetch it
+    // The record id is fully deterministic from the EPSG code(s), so fetch it
     // directly from the authoritative Storage service instead of Elasticsearch.
     const crs = await this.fetchOSDU<CoordinateReferenceSystem>(
       `/api/storage/v2/records/${id}`
@@ -282,26 +290,34 @@ export class OSDUContext {
       crs !== undefined &&
       crs.id !== undefined &&
       crs.data !== undefined &&
-      crs.data.CodeAsNumber === epsgCode
+      (transformationEpsg !== undefined || crs.data.CodeAsNumber === epsgCode)
     ) {
-      this.projectedCRS.set(id, crs);
+      cache.set(id, crs);
       return crs;
     }
     return undefined;
   }
 
   /**
-   * Find bounded CRS with corresponding EPSG code
+   * Find a bound CRS for a projected EPSG code. With a known CT the
+   * deterministic `BoundProjected:EPSG::<p>_EPSG::<ct>` record is used;
+   * otherwise the catalog is searched for any bound CRS whose source is the
+   * projected CRS (first hit - the data did not state its transformation).
    *
    * @param {number} epsgCode
+   * @param {number} [transformationEpsg] CT EPSG code (bound CRS)
    * @return {(Promise<CoordinateReferenceSystem | undefined>)}
    * @memberof OSDUContext
    */
   public async findBoundedEPSGCrs(
-    epsgCode: number
+    epsgCode: number,
+    transformationEpsg?: number
   ): Promise<CoordinateReferenceSystem | undefined> {
+    if (transformationEpsg !== undefined) {
+      return this.findProjectedEPSGCrs(epsgCode, transformationEpsg);
+    }
     const id = `${this.partition}:reference-data--CoordinateReferenceSystem:Projected:EPSG::${epsgCode}`;
-    const eCRS = this.boundedCRS.get(id);
+    const eCRS = this.cachedBoundCRSs.get(id);
     if (eCRS !== undefined) {
       return eCRS;
     }
@@ -331,43 +347,57 @@ export class OSDUContext {
         ? (r.results[0] as CoordinateReferenceSystem)
         : undefined;
     if (crs !== undefined) {
-      this.boundedCRS.set(id, crs);
+      this.cachedBoundCRSs.set(id, crs);
     }
     return crs;
   }
 
   /**
-   * Convert points to current coordinate system to WSG84
+   * Convert points in the current coordinate system to WGS84 through the OSDU
+   * CRS converter. When the data states its datum transformation the
+   * `fromCRS` is the early-bound reference built from (p, ct) - no catalog
+   * record is needed and every consumer lands on the same WGS84 point.
+   * Without a CT the first bound CRS based on the projected CRS is used,
+   * falling back to the projected CRS itself (the converter rejects it when
+   * the transformation is unknown, which is the correct behaviour).
    *
    * @param {[number, number][]} points
    * @param {number} epsgCode of the current system
+   * @param {number} [transformationEpsg] CT EPSG code (bound CRS)
    * @return {Promise<[number, number][]>}
    * @memberof OSDUContext
    */
   public async convertPointsWGS84(
     points: [number, number][],
-    epsgCode: number
+    epsgCode: number,
+    transformationEpsg?: number
   ): Promise<[number, number][]> {
-    const boundedCrs = await this.findBoundedEPSGCrs(epsgCode);
-    if (boundedCrs === undefined) {
-      return Promise.reject("Bounded CRS not found");
+    let fromCRS: string | undefined;
+    if (transformationEpsg !== undefined) {
+      fromCRS = osduPersistableReference(epsgCode, transformationEpsg);
+    } else {
+      let crs = await this.findBoundedEPSGCrs(epsgCode);
+      if (crs?.data?.PersistableReference === undefined) {
+        crs = await this.findProjectedEPSGCrs(epsgCode);
+      }
+      fromCRS = crs?.data?.PersistableReference;
+      if (fromCRS === undefined) {
+        return Promise.reject(`No suitable CRS found for EPSG:${epsgCode}`);
+      }
     }
 
     const w84persistableReference =
       '{"wkt":"GEOGCS[\\"GCS_WGS_1984\\",DATUM[\\"D_WGS_1984\\",SPHEROID[\\"WGS_1984\\",6378137.0,298.257223563]],PRIMEM[\\"Greenwich\\",0.0],UNIT[\\"Degree\\",0.0174532925199433],AUTHORITY[\\"EPSG\\",4326]]","ver":"PE_10_3_1","name":"GCS_WGS_1984","authCode":{"auth":"EPSG","code":"4326"},"type":"LBC"}';
 
     const body = {
-      fromCRS:
-        boundedCrs.data?.PersistableReference === undefined
-          ? undefined
-          : boundedCrs.data.PersistableReference,
+      fromCRS,
       toCRS: w84persistableReference,
-      points: points.map(p => ({ x: p[0], y: p[1] }))
+      points: points.map(p => ({ x: p[0], y: p[1], z: 0 }))
     };
     const bodyString = JSON.stringify(body);
     const r = await this.fetchOSDU<{
       points: { x: number; y: number; z: number }[];
-    }>("/api/crs/converter/v3/convert", {
+    }>("/api/crs/converter/v4/convert", {
       method: "POST",
       headers: {
         "Content-Type": `application/json`,
@@ -382,15 +412,11 @@ export class OSDUContext {
   }
 
   /**
-   * Get the osdu self-identity (SRN) of a data object.
-   *
-   * For EML 2.3+ objects the dedicated OSDURecordID element is preferred; for
-   * all versions it falls back to the Aliases[Authority="osdu"].Identifier
-   * carrier, keeping RESQML 2.0.1/2.2 objects working unchanged.
+   * Get the osdu alias
    *
    * @static
    * @param {IResqmlDataObject} dataObject
-   * @return {string|undefined} the osdu SRN if present
+   * @return {string|undefined} alias if exists
    * @memberof OSDUContext
    */
   public static osduAlias(dataObject: IResqmlDataObject): string | undefined {
@@ -410,13 +436,6 @@ export class OSDUContext {
       }
     } else {
       const o = dataObject as SimpleJson<Eml23.AbstractObject>;
-      // 2.3.0: prefer the dedicated, first-class self-identity element. It is
-      // String256 and holds the full partition-qualified SRN. Fall back to the
-      // osdu-authority alias for 2.0.1/2.2 objects that predate OSDURecordID.
-      const recordId = (o as { OSDURecordID?: string }).OSDURecordID;
-      if (recordId) {
-        return recordId;
-      }
       const al = o.Aliases?.find(a => a.Authority === "osdu");
       if (al && al.Identifier) {
         return al.Identifier;
@@ -440,6 +459,45 @@ export class OSDUContext {
     return alias ?? id;
   }
 
+  /** `partition:group--Entity:id[:version]` — the shape of a full OSDU record id. */
+  private static readonly RECORD_ID_PATTERN = /^[^:]+:[a-z-]+--[A-Za-z0-9]+:[^:]+(:\d*)?$/;
+
+  /**
+   * Record id named by an OSDU relationship reference. References (`WellboreID`,
+   * `WellID`, …) are written `id:` (any version) or `id:<version>` (pinned);
+   * the record identity is the `id` in both forms, so everything keyed on a
+   * master-data record (deterministic uuids, `osdu` aliases, Storage reads)
+   * goes through this normalisation. A bare `id` is returned unchanged.
+   */
+  public static recordIdOfReference(reference: string): string {
+    return reference.replace(/:\d*$/, "");
+  }
+
+  /**
+   * Build the OSDU record id of a data object.
+   *
+   * Identity rule (I1/I2): an `osdu` alias *is* the record — when it holds a
+   * full record id (`partition:group--Entity:id`) it is returned verbatim, so
+   * an aliased WITSML/RESQML object maps onto the existing master-data record
+   * instead of minting `partition:group--Entity:partition:group--Entity:id`.
+   * A bare alias (or no alias → the uuid) is prefixed with the given group
+   * and entity (`group--Entity`).
+   *
+   * @param partition data partition the record lives in
+   * @param groupEntity `master-data--Well`, `work-product-component--WellLog`, …
+   * @param uuid the object's uuid, used when there is no alias
+   * @param dataObject the object whose `Aliases` are consulted
+   */
+  public static osduRecordId(
+    partition: string,
+    groupEntity: string,
+    uuid: string,
+    dataObject: IResqmlDataObject
+  ): string {
+    const id = this.osduId(uuid, dataObject);
+    return this.RECORD_ID_PATTERN.test(id) ? id : `${partition}:${groupEntity}:${id}`;
+  }
+
   /**
    * Convert an ETP URI to an OSDU SRN
    *
@@ -457,16 +515,8 @@ export class OSDUContext {
     if (r === undefined) {
       return undefined;
     }
-    const kind = r?.osduKind(obj);
-
-    const id = OSDUContext.osduId(etp.uuid, obj);
-
-    const srn = r
-      ? `${this.partition}:${kind?.split(":")[2]}:${id}`
-      : undefined;
-    if (!srn) {
-      return undefined;
-    }
+    const groupEntity = r.osduKind(obj).split(":")[2];
+    const srn = OSDUContext.osduRecordId(this.partition, groupEntity, etp.uuid, obj);
     this.srnToUri.set(srn, uri);
     return srn;
   }
@@ -518,9 +568,7 @@ export class OSDUContext {
     // truth). Unlike Search, Storage has no index lag, so records written
     // moments earlier in the same build are reliably seen and not re-created.
     const found = await this.batchOsduRecordVersions(srn);
-    return srn.filter(
-      s => !found.has(s.endsWith(":") ? s.slice(0, -1) : s)
-    );
+    return srn.filter(s => !found.has(s.endsWith(":") ? s.slice(0, -1) : s));
   }
 
   /**
@@ -543,19 +591,28 @@ export class OSDUContext {
     const result = new Map<string, number>();
     if (ids.length === 0) return result;
     const clean = ids.map(i => (i.endsWith(":") ? i.slice(0, -1) : i));
-    const chunks = this.divideIntoChunks(clean, 20);
+    // Reference data is always resolved from the shared catalog; the records
+    // the build emits itself may be WIP of the collaboration project, so
+    // their existence is checked under that scope.
+    const byScope = new Map<OsduRecordScope, string[]>();
+    for (const id of clean) {
+      const scope = scopeOfRecordId(id);
+      byScope.set(scope, [...(byScope.get(scope) ?? []), id]);
+    }
     await Promise.all(
-      chunks.map(async chunk => {
-        const found = await this.pushOSDU<
-          { records: string[] },
-          { records: { id: string; version: number }[] }
-        >(`/api/storage/v2/query/records`, { records: chunk });
-        found?.records?.forEach(r => {
-          if (r?.id !== undefined) {
-            result.set(r.id, r.version);
-          }
-        });
-      })
+      [...byScope.entries()].flatMap(([scope, scoped]) =>
+        this.divideIntoChunks(scoped, 20).map(async chunk => {
+          const found = await this.pushOSDU<
+            { records: string[] },
+            { records: { id: string; version: number }[] }
+          >(`/api/storage/v2/query/records`, { records: chunk }, scope);
+          found?.records?.forEach(r => {
+            if (r?.id !== undefined) {
+              result.set(r.id, r.version);
+            }
+          });
+        })
+      )
     );
     return result;
   }
@@ -578,6 +635,27 @@ export class OSDUContext {
     const pending = this.getOSDUResourceVersionUncached(srn);
     this.osduVersionCache.set(key, pending);
     return pending;
+  }
+
+  /**
+   * Master-data minting rule (WellboreDdmsReplacement §9 I1 / UC-W3): the
+   * catalog owns master data. An object WITHOUT an `osdu` alias is RDDMS-born
+   * and its record id is minted from the uuid; once the catalog holds that
+   * record the converter must decline so a rebuild never re-mints or
+   * overwrites it. An ALIASED object *is* a catalog record: it is never
+   * declined here so the manifest reconciliation can merge `DDMSDatasets`
+   * into the stored record (or skip it when already linked).
+   *
+   * @return true when `id` was minted by RDDMS and already exists in Storage
+   */
+  public async isMintedRecordCatalogued(
+    dataObject: IResqmlDataObject,
+    id: string | undefined
+  ): Promise<boolean> {
+    if (!id || !this.bearer || OSDUContext.osduAlias(dataObject) !== undefined) {
+      return false;
+    }
+    return (await this.getOSDUResourceVersion(id)) !== undefined;
   }
 
   private async getOSDUResourceVersionUncached(
@@ -684,13 +762,48 @@ export class OSDUContext {
    */
   public async fetchOSDU<T>(
     path: string,
-    init?: RequestInit
+    init?: RequestInit,
+    scope: OsduRecordScope = "shared"
   ): Promise<T | undefined> {
-    const headers: HeadersInit = {
+    const r = await this.fetchOSDUResponse<T>(path, init, scope);
+    return r.status >= 200 && r.status < 300 ? r.body : undefined;
+  }
+
+  /**
+   * Request headers for an OSDU call. The `x-collaboration` header is added
+   * for `collaboration`-scoped requests only (records this build emits);
+   * `shared` requests (reference data, referenced master-data, registries)
+   * always address the system of record.
+   */
+  public osduHeaders(scope: OsduRecordScope = "shared"): Record<string, string> {
+    return {
       Authorization: `Bearer ${this.bearer}`,
       "data-partition-id": this.partition,
-      ...(this.collaboration ? { "x-collaboration": this.collaboration } : {})
+      ...(scope === "collaboration" && this.collaboration
+        ? { "x-collaboration": this.collaboration }
+        : {})
     };
+  }
+
+  /**
+   * Fetch data in OSDU environment, keeping the HTTP outcome: `status` is the
+   * upstream status code (0 when the request itself failed) and `body` the
+   * parsed JSON of a 2xx answer. Lets callers tell "not found" from an
+   * unreachable or failing service; {@link fetchOSDU} is the lenient wrapper.
+   *
+   * @template T
+   * @param {string} path
+   * @param {RequestInit} [init] additional information
+   * @param {OsduRecordScope} [scope] `shared` (default) or `collaboration`
+   * @return {Promise<{ status: number; body?: T }>}
+   * @memberof OSDUContext
+   */
+  public async fetchOSDUResponse<T>(
+    path: string,
+    init?: RequestInit,
+    scope: OsduRecordScope = "shared"
+  ): Promise<{ status: number; body?: T }> {
+    const headers: HeadersInit = this.osduHeaders(scope);
     if (init === undefined) {
       init = { headers };
     } else {
@@ -701,18 +814,17 @@ export class OSDUContext {
       }
     }
     const url = this.osduUrl + path;
-    // SSRF guard (CWE-918): reject non-http(s) schemes / malformed URLs and,
-    // when RDMS_OUTBOUND_ALLOWED_HOSTS is set, non-allowlisted hosts.
-    assertSafeOutboundUrl(url);
-    return fetch(url, init)
+    // SSRF guard (CWE-918): safeFetch rejects non-http(s) schemes / malformed
+    // URLs and, when RDMS_OUTBOUND_ALLOWED_HOSTS is set, non-allowlisted hosts.
+    return safeFetch(url, init)
       .then(async r => {
         if (r.status < 200 || r.status >= 300) {
-          return undefined;
+          return { status: r.status };
         }
-        return (await r.json()) as T;
+        return { status: r.status, body: (await r.json()) as T };
       })
       .catch(() => {
-        return undefined;
+        return { status: 0 };
       });
   }
 
@@ -723,20 +835,29 @@ export class OSDUContext {
    * @template R
    * @param {string} url to post at
    * @param {T} body payload
+   * @param {OsduRecordScope} [scope] `shared` (default) or `collaboration`
    * @return {Promise<boolean>}
    * @memberof OSDUContext
    */
-  public async pushOSDU<T, R>(url: string, body: T): Promise<R | undefined> {
+  public async pushOSDU<T, R>(
+    url: string,
+    body: T,
+    scope: OsduRecordScope = "shared"
+  ): Promise<R | undefined> {
     try {
       const bodyString = JSON.stringify(body);
-      return await this.fetchOSDU<R>(url, {
-        method: "POST",
-        headers: {
-          "Content-Type": `application/json`,
-          "Content-Length": `${bodyString.length}`
+      return await this.fetchOSDU<R>(
+        url,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": `application/json`,
+            "Content-Length": `${bodyString.length}`
+          },
+          body: bodyString
         },
-        body: bodyString
-      });
+        scope
+      );
     } catch (e) {
       return undefined;
     }

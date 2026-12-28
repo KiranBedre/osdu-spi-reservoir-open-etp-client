@@ -262,6 +262,23 @@ export class EtpSessionTerminatedError extends EtpError {
 }
 
 /**
+ * Raised by `CoreOSDU.ResumeSession` (2400/1) when the session cannot be
+ * resumed: never resumable (CoreOSDU not negotiated, session closed cleanly)
+ * or no longer kept by the store (`ENOT_FOUND`: unknown or expired after the
+ * store's session keep-alive duration). The caller must open a new session.
+ *
+ * @export
+ * @class SessionNotResumableError
+ * @extends {EtpError}
+ */
+export class SessionNotResumableError extends EtpError {
+  constructor(message: string, code: ErrorCode = ErrorCode.ENOT_FOUND) {
+    super(message, code);
+    this.name = "SessionNotResumableError";
+  }
+}
+
+/**
  * Convert a ProtocolException to an EtpError
  * @param ex ProtocolException
  * @returns EtpError with the error code and message

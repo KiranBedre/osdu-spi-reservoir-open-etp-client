@@ -1,0 +1,90 @@
+meta {
+  name: D2 Reject Dangling References
+  type: http
+  seq: 2
+}
+
+put {
+  url: {{host}}/dataspaces/{{testDataspaceId}}/resources
+  body: json
+  auth: none
+}
+
+headers {
+  data-partition-id: {{data-partition-id}}
+  Authorization: Bearer {{access_token}}
+}
+
+body:json {
+  [
+    {
+      "$type": "resqml20.obj_PointSetRepresentation",
+      "SchemaVersion": "2.0",
+      "Uuid": "4d1a6c0e-0d1b-4b7e-9c3a-5f2e8a7b0002",
+      "Citation": {
+        "Title": "Bruno dangling PointSet",
+        "Originator": "Bruno Collection",
+        "Creation": "2026-07-10T00:00:00Z",
+        "Format": "Reservoir DDMS Bruno"
+      },
+      "RepresentedInterpretation": {
+        "$type": "eml20.DataObjectReference",
+        "ContentType": "application/x-resqml+xml;version=2.0;type=obj_HorizonInterpretation",
+        "Title": "missing interpretation",
+        "UUID": "4d1a6c0e-0d1b-4b7e-9c3a-5f2e8a7b0004"
+      },
+      "NodePatch": [
+        {
+          "PatchIndex": 0,
+          "Count": 3,
+          "Geometry": {
+            "$type": "resqml20.PointGeometry",
+            "LocalCrs": {
+              "$type": "eml20.DataObjectReference",
+              "ContentType": "application/x-resqml+xml;version=2.0;type=obj_LocalDepth3dCrs",
+              "Title": "missing CRS",
+              "UUID": "4d1a6c0e-0d1b-4b7e-9c3a-5f2e8a7b0003"
+            },
+            "Points": {
+              "$type": "resqml20.Point3dHdf5Array",
+              "Coordinates": {
+                "$type": "eml20.Hdf5Dataset",
+                "PathInHdfFile": "/RESQML/4d1a6c0e-0d1b-4b7e-9c3a-5f2e8a7b0002/points_patch0",
+                "HdfProxy": {
+                  "$type": "eml20.DataObjectReference",
+                  "ContentType": "application/x-eml+xml;version=2.0;type=obj_EpcExternalPartReference",
+                  "Title": "CI HDF Proxy",
+                  "UUID": "{{diagProxyUuid}}"
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  ]
+}
+
+docs {
+  Store diagnostics (open-etp-server !617): an auto-commit put whose
+  DataObjectReferences point at objects that do not exist is refused with
+  EINVALID_STATE (412) and the reason lists EVERY missing target with the
+  XML path of the reference, instead of the former bare "Unknown error".
+  (The eml:HdfProxy reference is not part of the store's reference scan, so
+  the HDF proxy points at the seeded one and the second dangling reference
+  is RepresentedInterpretation.)
+}
+
+tests {
+  test("status is 412", function () {
+    expect(res.getStatus()).to.equal(412);
+  });
+
+  test("description lists both missing references with their paths", function () {
+    const d = res.getBody().description;
+    expect(d).to.be.a("string");
+    expect(d).to.match(/2 Missing reference\(s\) in space [^:]+:/);
+    expect(d).to.include("from obj_PointSetRepresentation(4d1a6c0e-0d1b-4b7e-9c3a-5f2e8a7b0002) to obj_LocalDepth3dCrs(4d1a6c0e-0d1b-4b7e-9c3a-5f2e8a7b0003) using rsq:NodePatch/rsq:Geometry/rsq:LocalCrs");
+    expect(d).to.include("from obj_PointSetRepresentation(4d1a6c0e-0d1b-4b7e-9c3a-5f2e8a7b0002) to obj_HorizonInterpretation(4d1a6c0e-0d1b-4b7e-9c3a-5f2e8a7b0004) using rsq:RepresentedInterpretation");
+  });
+}

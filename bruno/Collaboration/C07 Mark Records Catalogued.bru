@@ -1,0 +1,36 @@
+meta {
+  name: Mark Records Catalogued
+  type: http
+  seq: 7
+}
+
+post {
+  url: {{wdmsStubHost}}/_stub/storage
+  body: json
+  auth: none
+}
+
+headers {
+  data-partition-id: {{data-partition-id}}
+  Authorization: Bearer {{access_token}}
+}
+
+body:json {
+  {}
+}
+
+script:pre-request {
+  req.setBody({ ids: JSON.parse(bru.getVar("collabMissing")) });
+}
+
+docs {
+  Simulates publication: marks the ids reported missing by C06 as existing
+  in Storage (shared scope).
+}
+
+tests {
+  test("status is 200", function () {
+    expect(res.getStatus()).to.equal(200);
+    expect(res.getBody().existing).to.include.members(JSON.parse(bru.getVar("collabMissing")));
+  });
+}

@@ -1,0 +1,153 @@
+meta {
+  name: Put Rock Fluid Model
+  type: http
+  seq: 5
+}
+
+put {
+  url: {{host}}/dataspaces/{{testDataspaceId}}/resources
+  body: json
+  auth: none
+}
+
+headers {
+  data-partition-id: {{data-partition-id}}
+  Authorization: Bearer {{access_token}}
+}
+
+script:pre-request {
+  function uuid() {
+    return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function(c) {
+      var r = Math.random() * 16 | 0;
+      var v = c === 'x' ? r : (r & 0x3 | 0x8);
+      return v.toString(16);
+    });
+  }
+  ["gridsOrgUuid", "gridsOrgFeatureUuid", "gridsFluidFeat0Uuid", "gridsFluidInt0Uuid", "gridsFluidFeat1Uuid", "gridsFluidInt1Uuid"].forEach(function (k) { bru.setVar(k, uuid()); });
+  req.setBody(
+  [
+    {
+      "$type": "resqml22.Model",
+      "Uuid": bru.getVar("gridsOrgFeatureUuid"),
+      "SchemaVersion": "2.2",
+      "Citation": {
+        "Title": "Bruno fluids",
+        "Originator": "rddms-sdk",
+        "Creation": "2026-11-23T11:35:35.774Z",
+        "Format": "rddms-sdk"
+      }
+    },
+    {
+      "$type": "resqml22.RockVolumeFeature",
+      "Uuid": bru.getVar("gridsFluidFeat0Uuid"),
+      "SchemaVersion": "2.2",
+      "Citation": {
+        "Title": "Gas cap",
+        "Originator": "rddms-sdk",
+        "Creation": "2026-11-23T11:35:35.774Z",
+        "Format": "rddms-sdk"
+      }
+    },
+    {
+      "$type": "resqml22.RockFluidUnitInterpretation",
+      "Uuid": bru.getVar("gridsFluidInt0Uuid"),
+      "SchemaVersion": "2.2",
+      "Citation": {
+        "Title": "Gas cap",
+        "Originator": "rddms-sdk",
+        "Creation": "2026-11-23T11:35:35.774Z",
+        "Format": "rddms-sdk"
+      },
+      "Domain": "depth",
+      "InterpretedFeature": {
+        "$type": "eml23.DataObjectReference",
+        "QualifiedType": "resqml22.RockVolumeFeature",
+        "Title": "Gas cap",
+        "Uuid": bru.getVar("gridsFluidFeat0Uuid")
+      },
+      "Phase": "gas cap"
+    },
+    {
+      "$type": "resqml22.RockVolumeFeature",
+      "Uuid": bru.getVar("gridsFluidFeat1Uuid"),
+      "SchemaVersion": "2.2",
+      "Citation": {
+        "Title": "Oil column",
+        "Originator": "rddms-sdk",
+        "Creation": "2026-11-23T11:35:35.775Z",
+        "Format": "rddms-sdk"
+      }
+    },
+    {
+      "$type": "resqml22.RockFluidUnitInterpretation",
+      "Uuid": bru.getVar("gridsFluidInt1Uuid"),
+      "SchemaVersion": "2.2",
+      "Citation": {
+        "Title": "Oil column",
+        "Originator": "rddms-sdk",
+        "Creation": "2026-11-23T11:35:35.775Z",
+        "Format": "rddms-sdk"
+      },
+      "Domain": "depth",
+      "InterpretedFeature": {
+        "$type": "eml23.DataObjectReference",
+        "QualifiedType": "resqml22.RockVolumeFeature",
+        "Title": "Oil column",
+        "Uuid": bru.getVar("gridsFluidFeat1Uuid")
+      },
+      "Phase": "oil column"
+    },
+    {
+      "$type": "resqml22.RockFluidOrganizationInterpretation",
+      "Uuid": bru.getVar("gridsOrgUuid"),
+      "SchemaVersion": "2.2",
+      "Citation": {
+        "Title": "Bruno fluids",
+        "Originator": "rddms-sdk",
+        "Creation": "2026-11-23T11:35:35.775Z",
+        "Format": "rddms-sdk"
+      },
+      "Domain": "depth",
+      "InterpretedFeature": {
+        "$type": "eml23.DataObjectReference",
+        "QualifiedType": "resqml22.Model",
+        "Title": "Bruno fluids",
+        "Uuid": bru.getVar("gridsOrgFeatureUuid")
+      },
+      "RockFluidUnit": [
+        {
+          "$type": "eml23.DataObjectReference",
+          "QualifiedType": "resqml22.RockFluidUnitInterpretation",
+          "Title": "Gas cap",
+          "Uuid": bru.getVar("gridsFluidInt0Uuid")
+        },
+        {
+          "$type": "eml23.DataObjectReference",
+          "QualifiedType": "resqml22.RockFluidUnitInterpretation",
+          "Title": "Oil column",
+          "Uuid": bru.getVar("gridsFluidInt1Uuid")
+        }
+      ]
+    }
+  ]
+  );
+}
+
+docs {
+  Seeds a RESQML 2.2 multi-region rock-fluid organisation (Model, 2x
+  RockVolumeFeature + RockFluidUnitInterpretation, RockFluidOrganizationInterpretation)
+  referenced later by Put Cell Fluid Phase Units. Verbatim
+  `buildRockFluidModel({units: [Gas cap, Oil column], version: "2.2.0"})` output
+  written through the generic PUT /resources (eml23/resqml22 objects); the
+  convenience `PUT /reservoir/fluid-model` lane was removed in M28.
+}
+
+tests {
+  test("status is 200 or 201", function () {
+    expect(res.getStatus()).to.be.oneOf([200, 201]);
+  });
+
+  test("store accepted the objects (body is true)", function () {
+    expect(res.getBody()).to.equal(true);
+  });
+}

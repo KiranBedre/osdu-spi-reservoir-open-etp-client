@@ -1,0 +1,54 @@
+meta {
+  name: D5 Reject Array Without Container
+  type: http
+  seq: 5
+}
+
+put {
+  url: {{host}}/dataspaces/{{testDataspaceId}}/resources/arrays
+  body: json
+  auth: none
+}
+
+headers {
+  data-partition-id: {{data-partition-id}}
+  Authorization: Bearer {{access_token}}
+}
+
+body:json {
+  [
+    {
+      "ContainerType": "eml20.obj_EpcExternalPartReference",
+      "ContainerUuid": "4d1a6c0e-0d1b-4b7e-9c3a-5f2e8a7b0005",
+      "PathInResource": "/RESQML/4d1a6c0e-0d1b-4b7e-9c3a-5f2e8a7b0005/orphan",
+      "Dimensions": [
+        2
+      ],
+      "Data": [
+        1,
+        2
+      ],
+      "ArrayType": "Int32Array"
+    }
+  ]
+}
+
+docs {
+  Store diagnostics (open-etp-server !617): an array whose container
+  (EpcExternalPartReference or owner object) does not exist is refused with
+  EINVALID_STATE (412) and the reason names the missing container URI.
+}
+
+tests {
+  test("status is 412", function () {
+    expect(res.getStatus()).to.equal(412);
+  });
+
+  test("description names the missing container", function () {
+    const d = res.getBody().description;
+    const ds = bru.getEnvVar("testDataspaceIdRaw");
+    expect(d).to.be.a("string");
+    expect(d).to.include("Missing array container(s): eml:///dataspace('" + ds + "')/eml20.obj_EpcExternalPartReference(4d1a6c0e-0d1b-4b7e-9c3a-5f2e8a7b0005)");
+    expect(d).to.include("must already exist in the dataspace, or be written in the same transaction as the array");
+  });
+}

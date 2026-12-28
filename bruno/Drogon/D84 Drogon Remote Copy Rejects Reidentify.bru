@@ -1,0 +1,40 @@
+meta {
+  name: D84 Drogon Remote Copy Rejects Reidentify
+  type: http
+  seq: 84
+}
+
+post {
+  url: {{host}}/dataspaces/{{drogonDataspaceId}}/clone?reidentify=true
+  body: json
+  auth: none
+}
+
+headers {
+  data-partition-id: {{data-partition-id}}
+  Authorization: Bearer {{access_token}}
+  Content-Type: application/json
+}
+
+body:json {
+  {
+    "DataspaceId": "test/remote-copy",
+    "Remote": { "Store": "any" }
+  }
+}
+
+docs {
+  Drogon lifecycle (remote copy). `reidentify` / `intoExisting` only apply to
+  the local clone; combined with a `Remote` body the route answers 400 before
+  resolving the remote store, on every gateway.
+}
+
+tests {
+  test("status is 400", function () {
+    expect(res.getStatus()).to.equal(400);
+  });
+  test("names the incompatible options", function () {
+    expect(res.getBody().description).to.include("reidentify");
+    expect(res.getBody().description).to.include("Remote");
+  });
+}

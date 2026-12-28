@@ -37,7 +37,8 @@ import { ErrorCode, EtpError } from "../lib/common/EtpTypes";
 
 import {
   HasDataPartitionGuard,
-  httpErrorFromEtpError
+  httpErrorFromEtpError,
+  requireProtocol
 } from "../lib/restApi/ControllerUtils";
 
 const getResponse = (e: HttpException): Record<string, unknown> =>
@@ -266,6 +267,99 @@ describe("httpErrorFromEtpError", () => {
         "Some unexpected ETP failure"
       );
     });
+
+    it("EMULTIPART_CANCELLED (18, a multipart response aborted mid-stream) is not mapped yet and falls back to 400", () => {
+      const result = httpErrorFromEtpError(
+        new EtpError("Multipart response cancelled", ErrorCode.EMULTIPART_CANCELLED)
+      );
+      expect(result).toBeInstanceOf(BadRequestException);
+      expect(getResponse(result).description).toBe("Multipart response cancelled");
+    });
+  });
+
+  // open-etp-server !617 turned raw FK violations / opaque "Unknown error"
+  // rejections into a code plus a readable reason. The REST layer forwards the
+  // reason verbatim as `description`; these are the exact shapes the store emits
+  // (TestProtocolsIntegration asserts them live), pinned here so that a change
+  // in the mapping table or in message post-processing is visible in `npm test`.
+  describe("store diagnostics (open-etp-server !617) keep code and reason", () => {
+    const ds = "test/bruno";
+    const crs = `eml:///dataspace('${ds}')/resqml20.obj_LocalDepth3dCrs(3f0e3a5e-9b8c-4e1f-a4f0-2c1a0f5b7e01)`;
+    const proxy = `eml:///dataspace('${ds}')/eml20.obj_EpcExternalPartReference(ef0e3a5e-9b8c-4e1f-a4f0-2c1a0f5b7e08)`;
+    const referrer = "resqml20.obj_PointSetRepresentation(3f0e3a5e-9b8c-4e1f-a4f0-2c1a0f5b7e08)";
+
+    it.each<[string, ErrorCode, string, number]>([
+      [
+        "Citation/Creation not a date-time",
+        ErrorCode.EINVALID_OBJECT,
+        "1 failures on 1 request: Invalid Citation/Creation 'yesterday' (expected an ISO 8601 date-time such as 2024-01-31T12:00:00Z)",
+        HttpStatus.BAD_REQUEST
+      ],
+      [
+        "unsupported namespace",
+        ErrorCode.EINVALID_OBJECT,
+        "1 failures on 1 request: Unsupported data object type: namespace 'http://example.org/unknown' schemaVersion '9.9' type 'Thing' (supported: eml20, eml23, resqml20, resqml22, witsml21, prodml22, prodml23)",
+        HttpStatus.BAD_REQUEST
+      ],
+      [
+        "invalid UUID on the root element",
+        ErrorCode.EINVALID_OBJECT,
+        "1 failures on 1 request: Invalid UUID 'not-a-uuid' on root element <resqml2:LocalDepth3dCrs>",
+        HttpStatus.BAD_REQUEST
+      ],
+      [
+        "body is not XML",
+        ErrorCode.EINVALID_OBJECT,
+        "1 failures on 1 request: Cannot parse XML: expected > at line 1 (offset 5) near ''",
+        HttpStatus.BAD_REQUEST
+      ],
+      [
+        "dangling references on an auto-commit put",
+        ErrorCode.EINVALID_STATE,
+        `1 failures on 1 request: 2 Missing reference(s) in space ${ds}: from obj_PointSetRepresentation(3f0e3a5e-9b8c-4e1f-a4f0-2c1a0f5b7e07) to obj_HorizonInterpretation(3f0e3a5e-9b8c-4e1f-a4f0-2c1a0f5b7e0a) using rsq:RepresentedInterpretation; from obj_PointSetRepresentation(3f0e3a5e-9b8c-4e1f-a4f0-2c1a0f5b7e07) to obj_LocalDepth3dCrs(3f0e3a5e-9b8c-4e1f-a4f0-2c1a0f5b7e09) using rsq:NodePatch/rsq:Geometry/rsq:LocalCrs`,
+        HttpStatus.PRECONDITION_FAILED
+      ],
+      [
+        "delete blocked by a live referrer",
+        ErrorCode.EINVALID_STATE,
+        `Cannot delete, still referenced in space ${ds}: ${crs} is referenced by ${referrer} (delete or update the referencing object(s) first, or do both in one transaction)`,
+        HttpStatus.PRECONDITION_FAILED
+      ],
+      [
+        "array container missing",
+        ErrorCode.EINVALID_STATE,
+        `Missing array container(s): ${proxy} (the owner object or EpcExternalPartReference of a data array must already exist in the dataspace, or be written in the same transaction as the array)`,
+        HttpStatus.PRECONDITION_FAILED
+      ],
+      [
+        "unlock refused while a clone shares the arrays",
+        ErrorCode.EINVALID_ARGUMENT,
+        `Cannot unlock space {${ds}}: it is the by-reference source of cloned dataspace(s) [test/bruno-clone]; delete those clones (or commit them so they no longer reference this dataspace) before unlocking`,
+        HttpStatus.BAD_REQUEST
+      ],
+      [
+        "P13 depth guard",
+        ErrorCode.EINVALID_ARGUMENT,
+        "Invalid depth: -1",
+        HttpStatus.BAD_REQUEST
+      ],
+      [
+        "P3/P13 type URI guard",
+        ErrorCode.ENOTSUPPORTED,
+        "Invalid URI: Neither Dataspace or Object",
+        HttpStatus.NOT_IMPLEMENTED
+      ],
+      [
+        "unknown dataspace",
+        ErrorCode.ENOT_FOUND,
+        "Space no/such-ds not found",
+        HttpStatus.NOT_FOUND
+      ]
+    ])("%s", (_label, code, message, status) => {
+      const result = httpErrorFromEtpError(new EtpError(message, code));
+      expect(result.getStatus()).toBe(status);
+      expect(getResponse(result).description).toBe(message);
+    });
   });
 
   describe("Unknown error fallthrough - does not leak stack/object internals", () => {
@@ -412,5 +506,44 @@ describe("HasDataPartitionGuard", () => {
     process.env.RDMS_DATA_PARTITION_MODE = "single";
     const guard = HasDataPartitionGuard();
     expect(guard.canActivate(buildContext(undefined))).toBe(true);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// requireProtocol: routes that depend on an optional ETP protocol (Discovery-
+// Query 13, GrowingObject 6, ChannelSubscribe 21, ...) must answer 501 Not
+// Implemented naming the missing protocol when the store did not negotiate it,
+// and be a no-op when it did.
+// ---------------------------------------------------------------------------
+describe("requireProtocol", () => {
+  const clientWith = (supported: number[]) =>
+    ({ isProtocolSupported: (id: number) => supported.includes(id) }) as any;
+
+  it("is a no-op when the protocol was negotiated", () => {
+    expect(() => requireProtocol(clientWith([4, 13]), 13)).not.toThrow();
+  });
+
+  it("throws 501 naming the protocol when it was not negotiated", () => {
+    let caught: unknown;
+    try {
+      requireProtocol(clientWith([4]), 13);
+    } catch (e) {
+      caught = e;
+    }
+    expect(caught).toBeInstanceOf(NotImplementedException);
+    const e = caught as HttpException;
+    expect(e.getStatus()).toBe(HttpStatus.NOT_IMPLEMENTED);
+    expect(JSON.stringify(e.getResponse())).toMatch(/DiscoveryQuery \(13\)/);
+  });
+
+  it("falls back to a numeric label for protocols without a friendly name", () => {
+    let caught: unknown;
+    try {
+      requireProtocol(clientWith([]), 42);
+    } catch (e) {
+      caught = e;
+    }
+    expect(caught).toBeInstanceOf(NotImplementedException);
+    expect(JSON.stringify((caught as HttpException).getResponse())).toMatch(/Protocol 42/);
   });
 });

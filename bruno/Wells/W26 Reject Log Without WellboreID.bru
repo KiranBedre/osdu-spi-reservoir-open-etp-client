@@ -1,0 +1,39 @@
+meta {
+  name: W26 Reject Log Without WellboreID
+  type: http
+  seq: 26
+}
+
+put {
+  url: {{host}}/dataspaces/{{wellsDataspaceId}}/import/logs
+  body: json
+  auth: none
+}
+
+headers {
+  data-partition-id: {{data-partition-id}}
+  Authorization: Bearer {{access_token}}
+}
+
+body:json {
+  {
+    "id": "osdu:work-product-component--WellLog:SYNTH-LOG-NOWB"
+  }
+}
+
+docs {
+  T-W5.3 (UC-W5). A WellLog record without WellboreID cannot be anchored unless
+  the caller passes wellboreUuid: 400, nothing stored.
+}
+
+tests {
+  test("status is 400", function () {
+    expect(res.getStatus()).to.equal(400);
+  });
+
+  test("message asks for wellboreUuid", function () {
+    const msg = JSON.stringify(res.getBody());
+    expect(msg).to.include("WellboreID");
+    expect(msg).to.include("wellboreUuid");
+  });
+}

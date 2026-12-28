@@ -1,0 +1,47 @@
+meta {
+  name: D61 Drogon Array Stats Guard Lo Above Hi
+  type: http
+  seq: 61
+}
+
+post {
+  url: {{host}}/query/arrays
+  body: json
+  auth: none
+}
+
+headers {
+  data-partition-id: {{data-partition-id}}
+  Authorization: Bearer {{access_token}}
+}
+
+body:json {
+  {
+    "dataspaceId": "{{drogonDataspaceIdRaw}}",
+    "op": "stats",
+    "target": {
+      "dataObjectType": "{{drogonPropType}}",
+      "guid": "{{drogonStatGuid}}",
+      "pathInResource": "/RESQML/{{drogonStatGuid}}/values_patch0"
+    },
+    "rangeLo": 0.3,
+    "rangeHi": 0.1
+  }
+}
+
+docs {
+  Array-compute coverage (21/31). Guard: inverted window (lo > hi) is rejected by the store with 400
+      (EINVALID_ARGUMENT -> 400), never silently swapped or treated as empty.
+}
+
+tests {
+  test("status is 400", function () {
+        expect(res.getStatus()).to.equal(400);
+      });
+
+      test("error message names the violated rule", function () {
+        const b = res.getBody();
+        const msg = String((b && (b.description || b.message)) || "");
+        expect(msg.toLowerCase()).to.include('lo > hi');
+      });
+}

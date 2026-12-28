@@ -1,0 +1,38 @@
+meta {
+  name: Resolve With Vendor Hint
+  type: http
+  seq: 9
+}
+
+get {
+  url: {{host}}/vocab/pwls?mnemonic=CCL&vendor=Bruno%20Vendor
+  body: none
+  auth: none
+}
+
+params:query {
+  mnemonic: CCL
+  vendor: Bruno%20Vendor
+}
+
+headers {
+  data-partition-id: {{data-partition-id}}
+  Authorization: Bearer {{access_token}}
+}
+
+docs {
+  A vendor hint (name, code or prefix) settles the collision.
+}
+
+tests {
+  test("status is 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+  test("vendor hint picks the Bruno Vendor row", function () {
+    const b = res.getBody();
+    expect(b.matchedVia).to.equal("vendor");
+    expect(b.vendor).to.equal("Bruno Vendor");
+    expect(b.disambiguatedBy).to.equal("vendor");
+    expect(b.property).to.equal("electric potential");
+  });
+}

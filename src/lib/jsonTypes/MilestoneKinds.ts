@@ -38,6 +38,17 @@ const SCHEMA_INIT_COOLDOWN_MS = 5 * 60 * 1000;
 
 /** Per-kind "is this schema registered on the target instance?" cache. */
 const schemaExistsCache = new Map<string, boolean>();
+/**
+ * In-flight lookups keyed by kind so concurrent callers share one request, and
+ * a short-lived "assume present" memo for transient failures (network/TLS/5xx).
+ * Without the latter an unreachable schema service is re-probed once PER
+ * RECORD (serial, ~0.3-10s each) instead of once per kind: observed 61s builds
+ * on a 136-object dataspace. The memo expires so a later request with a valid
+ * token / restored network still resolves the real answer.
+ */
+const schemaExistsInflight = new Map<string, Promise<boolean>>();
+const schemaExistsTransient = new Map<string, number>();
+const SCHEMA_EXISTS_TRANSIENT_TTL_MS = 60 * 1000;
 
 /**
  * Query the OSDU Schema Service to discover the latest version of each
@@ -314,7 +325,25 @@ export async function isSchemaRegistered(
   if (!baseUrl || baseUrl === "http://localhost") return true;
   const cached = schemaExistsCache.get(kind);
   if (cached !== undefined) return cached;
+  const transientUntil = schemaExistsTransient.get(kind);
+  if (transientUntil !== undefined) {
+    if (transientUntil > Date.now()) return true;
+    schemaExistsTransient.delete(kind);
+  }
+  const inflight = schemaExistsInflight.get(kind);
+  if (inflight) return inflight;
+  const lookup = probeSchemaRegistered(kind, baseUrl, token, dataPartitionId)
+    .finally(() => schemaExistsInflight.delete(kind));
+  schemaExistsInflight.set(kind, lookup);
+  return lookup;
+}
 
+async function probeSchemaRegistered(
+  kind: string,
+  baseUrl: string,
+  token?: string,
+  dataPartitionId?: string
+): Promise<boolean> {
   const url = `${baseUrl.replace(/\/$/, "")}/api/schema-service/v1/schema/${kind}`;
   const headers: Record<string, string> = { "Accept": "application/json" };
   if (token) headers["Authorization"] = `Bearer ${token}`;
@@ -339,9 +368,11 @@ export async function isSchemaRegistered(
     logger.warn(
       `Schema existence check for '${kind}' returned HTTP ${resp.status} (transient/auth) - assuming present, not caching`
     );
+    schemaExistsTransient.set(kind, Date.now() + SCHEMA_EXISTS_TRANSIENT_TTL_MS);
     return true;
   } catch (err: any) {
     logger.warn(`Schema existence check failed for '${kind}' (${err?.message ?? err}) - assuming present`);
+    schemaExistsTransient.set(kind, Date.now() + SCHEMA_EXISTS_TRANSIENT_TTL_MS);
     return true;
   }
 }
@@ -438,4 +469,116 @@ export function parseKindIdentity(kind: string): {
     schemaVersionMinor: parseInt(m[5], 10),
     schemaVersionPatch: parseInt(m[6], 10)
   };
+}
+
+/**
+ * When a kind is not registered at any version, remap it to a registered generic
+ * work-product-component sibling instead of dropping the record. Lossy but keeps
+ * the object; the original type is preserved in `data.Type`.
+ * Opt out with RDMS_INGEST_GENERIC_FALLBACK=false. Default on.
+ */
+const GENERIC_FALLBACK =
+  (process.env.RDMS_INGEST_GENERIC_FALLBACK ?? "true") !== "false";
+
+const WPC_GENERIC_REPRESENTATION = "work-product-component--GenericRepresentation";
+
+/**
+ * Ordered candidate generic sibling entityTypes for a work-product-component,
+ * classified by role and (for representations) geometry. Grid-derived
+ * representations prefer GenericBinGrid (keeps origin / bin widths / node
+ * counts). GenericRepresentation is the universal last resort for every WPC
+ * role, so an instance that lacks e.g. GenericInterpretation still keeps the
+ * object rather than silently dropping it. Returns [] for non-WPC groups and
+ * for kinds that are already generic.
+ */
+export function genericSiblingsFor(entityType: string): string[] {
+  const m = entityType.match(/^work-product-component--(.+)$/);
+  if (!m) return [];
+  const name = m[1];
+  if (name.startsWith("Generic")) return [];
+  const byRole: string[] = [];
+  if (name.endsWith("Interpretation")) byRole.push("work-product-component--GenericInterpretation");
+  else if (name.endsWith("Feature")) byRole.push("work-product-component--GenericFeature");
+  else if (name.endsWith("Property")) byRole.push("work-product-component--GenericProperty");
+  else if (/BinGrid|Grid2d|StructureMap|SeismicHorizon/i.test(name)) {
+    byRole.push("work-product-component--GenericBinGrid");
+  }
+  return [...byRole, WPC_GENERIC_REPRESENTATION];
+}
+
+/** Outcome of {@link resolveRegisteredKind}. */
+export type KindResolution =
+  | { action: "ok" }
+  | { action: "remap"; newKind: string; genericType?: string }
+  | { action: "unsupported" };
+
+/**
+ * SINGLE kind-compatibility rule shared by the manifest builder
+ * (`schemaCompat`) and the catalog ingestion guard, so both stages reach the
+ * same verdict for the same kind. Order:
+ *   1. the exact kind is registered -> ok;
+ *   2. nearest registered version of the SAME entityType (same major first,
+ *      then highest) -> remap (backward-compatible, id unchanged);
+ *   3. a registered generic WPC sibling (see {@link genericSiblingsFor}) ->
+ *      remap with `genericType` = original short type, to be stamped into
+ *      `data.Type` (only when RDMS_INGEST_GENERIC_FALLBACK is on);
+ *   4. otherwise unsupported (reference-data / master-data are never
+ *      remapped across entity types).
+ *
+ * Record ids are intentionally NOT rewritten on remap: ids are the identity
+ * other manifest records reference; rewriting them would dangle every
+ * reference. OSDU Storage only requires the partition prefix of an id to be
+ * consistent, not the entity segment.
+ */
+export async function resolveRegisteredKind(
+  kind: string,
+  osduBaseUrl?: string,
+  token?: string,
+  dataPartitionId?: string
+): Promise<KindResolution> {
+  if (await isSchemaRegistered(kind, osduBaseUrl, token, dataPartitionId)) {
+    return { action: "ok" };
+  }
+  const id = parseKindIdentity(kind);
+  if (!id) return { action: "unsupported" };
+
+  const versions = await listRegisteredVersions(
+    id.entityType, id.authority, id.source, osduBaseUrl, token, dataPartitionId
+  );
+  if (versions.length > 0) {
+    const sameMajor = versions.find(
+      v => parseInt(v.split(".")[0], 10) === id.schemaVersionMajor
+    );
+    const newKind = `${id.authority}:${id.source}:${id.entityType}:${sameMajor ?? versions[0]}`;
+    if (newKind !== kind) return { action: "remap", newKind };
+  }
+
+  if (!GENERIC_FALLBACK) return { action: "unsupported" };
+  for (const genericEntity of genericSiblingsFor(id.entityType)) {
+    const gVersions = await listRegisteredVersions(
+      genericEntity, id.authority, id.source, osduBaseUrl, token, dataPartitionId
+    );
+    if (gVersions.length === 0) continue;
+    return {
+      action: "remap",
+      newKind: `${id.authority}:${id.source}:${genericEntity}:${gVersions[0]}`,
+      genericType: id.entityType.split("--").pop()
+    };
+  }
+  return { action: "unsupported" };
+}
+
+/**
+ * Apply a {@link KindResolution} of kind `remap` to a record in place: rewrite
+ * `kind` and, for generic substitutions, preserve the original type in
+ * `data.Type` when the record does not already carry one.
+ */
+export function applyKindRemap(
+  rec: { kind?: string; data?: Record<string, unknown> },
+  res: Extract<KindResolution, { action: "remap" }>
+): void {
+  rec.kind = res.newKind;
+  if (res.genericType && rec.data && typeof rec.data === "object" && rec.data.Type == null) {
+    rec.data.Type = res.genericType;
+  }
 }

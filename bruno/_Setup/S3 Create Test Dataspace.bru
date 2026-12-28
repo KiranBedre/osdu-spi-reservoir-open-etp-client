@@ -1,0 +1,45 @@
+meta {
+  name: S3 Create Test Dataspace
+  type: http
+  seq: 3
+}
+
+post {
+  url: {{host}}/dataspaces
+  body: json
+  auth: none
+}
+
+headers {
+  data-partition-id: {{data-partition-id}}
+  Authorization: Bearer {{access_token}}
+}
+
+body:json {
+  [
+    {
+      "DataspaceId": "{{testDataspaceIdRaw}}",
+      "Path": "{{testDataspaceIdRaw}}",
+      "CustomData": {
+        "viewers": ["{{defaultViewers}}"],
+        "owners": ["{{defaultOwners}}"],
+        "legaltags": ["{{defaultLegalTag}}"],
+        "otherRelevantDataCountries": ["US"]
+      }
+    }
+  ]
+}
+
+tests {
+  // open-etp-server reports an existing dataspace as ETP EINVALID_ARGUMENT
+  // ("Space already exists"), which the gateway maps to 400; older stores
+  // answered 409. Either means a left-over from an aborted run: reuse it.
+  const leftOver = res.getStatus() === 409 ||
+    (res.getStatus() === 400 && JSON.stringify(res.getBody()).includes("already exists"));
+  test("status is 200 or 201 (400/409 'already exists' = left over from an aborted run, reused)", function () {
+    expect(leftOver || [200, 201].includes(res.getStatus()), JSON.stringify(res.getBody())).to.equal(true);
+    if (leftOver) {
+      console.warn("_Setup: " + bru.getEnvVar("testDataspaceIdRaw") + " already exists; run _Cleanup to start from scratch");
+    }
+  });
+}

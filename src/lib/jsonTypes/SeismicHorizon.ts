@@ -24,8 +24,7 @@ export class SeismicHorizonOSDU
   extends ResqmlWorkProductComponent<
     SimpleJson<resqml20.obj_Grid2dRepresentation>
   >
-  implements SeismicHorizon
-{
+  implements SeismicHorizon {
   public data: Data = {};
   public meta?: FrameOfReferenceMetaDataItem[];
 
@@ -96,7 +95,7 @@ export class SeismicHorizonOSDU
     if (
       feat &&
       lat.NodeIndicesOnSupportingRepresentation.$type ==
-        "resqml20.IntegerLatticeArray"
+      "resqml20.IntegerLatticeArray"
     ) {
       const offset =
         lat.NodeIndicesOnSupportingRepresentation as SimpleJson<resqml20.IntegerLatticeArray>;
@@ -222,10 +221,7 @@ export class SeismicHorizonOSDU
         "RepresentationRole",
         this.capitalize(Role)
       ),
-      RepresentationType: context.addReferenceData(
-        "RepresentationType",
-        xml.$type?.split(".")[1].slice(4)
-      ),
+      RepresentationType: ResqmlWorkProductComponent.resqmlRepTypeToOsduRepType(xml.$type, context),
       Seismic2DInterpretationSetID: undefined,
       Seismic3DInterpretationSetID: undefined,
       SeismicHorizonTypeID: undefined,

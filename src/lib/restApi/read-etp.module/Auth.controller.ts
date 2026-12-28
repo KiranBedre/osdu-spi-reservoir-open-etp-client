@@ -65,7 +65,7 @@ export class TokenDto {
  * @class Authentication
  * @extends {Controller}
  */
-@ApiTags("Authentication")
+@ApiTags("Health")
 @ApiNotFoundResponse(errorMessageSchema("Not found", 404))
 @ApiNotAcceptableResponse(errorMessageSchema("Not acceptable response", 406))
 @ApiTooManyRequestsResponse(errorMessageSchema("Too many request", 429))

@@ -21,13 +21,21 @@ const DATASPACE_SUBRESOURCES = new Set<string>([
     "info",
     "lock",
     "clone",
+    "collaboration",
     "deleted",
     "resources",
     "graph",
     "transactions",
     "objects",
     "epc",
-    "validate"
+    "validate",
+    "seismic",
+    "grids",
+    "reservoir",
+    "arrays",
+    "log-structure",
+    "import",
+    "wells"
 ]);
 
 /**

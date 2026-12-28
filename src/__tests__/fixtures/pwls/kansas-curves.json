@@ -1,0 +1,3872 @@
+{
+ "$comment": "Aggregate curve-name observations from 4,575 public Kansas LAS headers (4,118 wells), contributed by Petroniq, Inc. for open-etp-client issue #170. Names, file counts and observed units only - no LAS files, well identifiers or samples. Source: Kansas Geological Survey, http://www.kgs.ku.edu/ (terms: https://www.kgs.ku.edu/General/copyright.html). PWLS catalogs compared at pwls-curve-catalog 536dc409231cbd56b578fb821a7a3c9ca250c1f4.",
+ "wells": 4118,
+ "files": 4575,
+ "curves": [
+  {
+   "name": ".CCL",
+   "files": 3,
+   "units": []
+  },
+  {
+   "name": ".NEU",
+   "files": 1,
+   "units": [
+    "cps"
+   ]
+  },
+  {
+   "name": "ABHV",
+   "files": 312,
+   "units": [
+    "FT3",
+    "ft3"
+   ]
+  },
+  {
+   "name": "AC",
+   "files": 3,
+   "units": [
+    "US/F"
+   ]
+  },
+  {
+   "name": "AHBV",
+   "files": 1,
+   "units": [
+    "ft3"
+   ]
+  },
+  {
+   "name": "AHF10",
+   "files": 1,
+   "units": [
+    "OHMM"
+   ]
+  },
+  {
+   "name": "AHF20",
+   "files": 1,
+   "units": [
+    "OHMM"
+   ]
+  },
+  {
+   "name": "AHF30",
+   "files": 1,
+   "units": [
+    "OHMM"
+   ]
+  },
+  {
+   "name": "AHF60",
+   "files": 1,
+   "units": [
+    "OHMM"
+   ]
+  },
+  {
+   "name": "AHF90",
+   "files": 1,
+   "units": [
+    "OHMM"
+   ]
+  },
+  {
+   "name": "AHO10",
+   "files": 1,
+   "units": [
+    "OHMM"
+   ]
+  },
+  {
+   "name": "AHO20",
+   "files": 1,
+   "units": [
+    "OHMM"
+   ]
+  },
+  {
+   "name": "AHO30",
+   "files": 1,
+   "units": [
+    "OHMM"
+   ]
+  },
+  {
+   "name": "AHO60",
+   "files": 1,
+   "units": [
+    "OHMM"
+   ]
+  },
+  {
+   "name": "AHO90",
+   "files": 1,
+   "units": [
+    "OHMM"
+   ]
+  },
+  {
+   "name": "AHT10",
+   "files": 5,
+   "units": [
+    "OHMM"
+   ]
+  },
+  {
+   "name": "AHT20",
+   "files": 5,
+   "units": [
+    "OHMM"
+   ]
+  },
+  {
+   "name": "AHT30",
+   "files": 5,
+   "units": [
+    "OHMM"
+   ]
+  },
+  {
+   "name": "AHT60",
+   "files": 5,
+   "units": [
+    "OHMM"
+   ]
+  },
+  {
+   "name": "AHT90",
+   "files": 5,
+   "units": [
+    "OHMM"
+   ]
+  },
+  {
+   "name": "AHTRT",
+   "files": 3,
+   "units": [
+    "OHMM"
+   ]
+  },
+  {
+   "name": "AHV",
+   "files": 14,
+   "units": [
+    "F3",
+    "ft3"
+   ]
+  },
+  {
+   "name": "AHVT",
+   "files": 12,
+   "units": [
+    "ft3"
+   ]
+  },
+  {
+   "name": "AMP",
+   "files": 1,
+   "units": []
+  },
+  {
+   "name": "AMP3FT",
+   "files": 437,
+   "units": [
+    "MV",
+    "mV"
+   ]
+  },
+  {
+   "name": "AMP3FT2",
+   "files": 1,
+   "units": [
+    "mV"
+   ]
+  },
+  {
+   "name": "AMP5FT",
+   "files": 437,
+   "units": [
+    "MV",
+    "mV"
+   ]
+  },
+  {
+   "name": "AMP5FT2",
+   "files": 1,
+   "units": [
+    "mV"
+   ]
+  },
+  {
+   "name": "AMPAVG",
+   "files": 2,
+   "units": []
+  },
+  {
+   "name": "AMPCAL",
+   "files": 420,
+   "units": [
+    "MV",
+    "mV"
+   ]
+  },
+  {
+   "name": "AMPMAX",
+   "files": 2,
+   "units": []
+  },
+  {
+   "name": "AMPMIN",
+   "files": 2,
+   "units": []
+  },
+  {
+   "name": "AMPS1",
+   "files": 1,
+   "units": []
+  },
+  {
+   "name": "AMPS2",
+   "files": 1,
+   "units": []
+  },
+  {
+   "name": "AMPS3",
+   "files": 1,
+   "units": []
+  },
+  {
+   "name": "AMPS4",
+   "files": 1,
+   "units": []
+  },
+  {
+   "name": "AMPS5",
+   "files": 1,
+   "units": []
+  },
+  {
+   "name": "AMPS6",
+   "files": 1,
+   "units": []
+  },
+  {
+   "name": "AMPS7",
+   "files": 1,
+   "units": []
+  },
+  {
+   "name": "AMPS8",
+   "files": 1,
+   "units": []
+  },
+  {
+   "name": "AMPTEMP",
+   "files": 75,
+   "units": [
+    "MV",
+    "mV"
+   ]
+  },
+  {
+   "name": "AP-COND",
+   "files": 1,
+   "units": [
+    "MMHO/M"
+   ]
+  },
+  {
+   "name": "ATT3",
+   "files": 27,
+   "units": [
+    "DB/FT",
+    "db/ft"
+   ]
+  },
+  {
+   "name": "AVOL",
+   "files": 2,
+   "units": [
+    "F3"
+   ]
+  },
+  {
+   "name": "AVTX",
+   "files": 476,
+   "units": [
+    "FT3"
+   ]
+  },
+  {
+   "name": "AZ",
+   "files": 1,
+   "units": [
+    "DEG"
+   ]
+  },
+  {
+   "name": "AZIMUTH",
+   "files": 1,
+   "units": [
+    "DEG"
+   ]
+  },
+  {
+   "name": "BHV",
+   "files": 14,
+   "units": [
+    "F3",
+    "ft3"
+   ]
+  },
+  {
+   "name": "BHVT",
+   "files": 12,
+   "units": [
+    "ft3"
+   ]
+  },
+  {
+   "name": "BIT",
+   "files": 6,
+   "units": [
+    "IN"
+   ]
+  },
+  {
+   "name": "BIT_BHC",
+   "files": 1,
+   "units": [
+    "IN"
+   ]
+  },
+  {
+   "name": "BITSIZE",
+   "files": 9,
+   "units": [
+    "in"
+   ]
+  },
+  {
+   "name": "BMIN",
+   "files": 1,
+   "units": [
+    "OHMM"
+   ]
+  },
+  {
+   "name": "BMNO",
+   "files": 1,
+   "units": [
+    "OHMM"
+   ]
+  },
+  {
+   "name": "BONDIX",
+   "files": 27,
+   "units": []
+  },
+  {
+   "name": "BS",
+   "files": 1,
+   "units": [
+    "IN"
+   ]
+  },
+  {
+   "name": "BTMP",
+   "files": 1,
+   "units": [
+    "degF"
+   ]
+  },
+  {
+   "name": "BVTH",
+   "files": 1,
+   "units": [
+    "FT3"
+   ]
+  },
+  {
+   "name": "BVTX",
+   "files": 475,
+   "units": [
+    "FT3"
+   ]
+  },
+  {
+   "name": "C13",
+   "files": 7,
+   "units": [
+    "IN"
+   ]
+  },
+  {
+   "name": "C24",
+   "files": 6,
+   "units": [
+    "IN"
+   ]
+  },
+  {
+   "name": "CAL",
+   "files": 17,
+   "units": [
+    "IN"
+   ]
+  },
+  {
+   "name": "CAL_BHC",
+   "files": 1,
+   "units": [
+    "IN"
+   ]
+  },
+  {
+   "name": "CAL_ZDL",
+   "files": 1,
+   "units": []
+  },
+  {
+   "name": "CALD",
+   "files": 139,
+   "units": [
+    "IN",
+    "INCH"
+   ]
+  },
+  {
+   "name": "CALI",
+   "files": 72,
+   "units": [
+    "IN",
+    "in"
+   ]
+  },
+  {
+   "name": "CALI_1",
+   "files": 1,
+   "units": [
+    "IN"
+   ]
+  },
+  {
+   "name": "CALI_2",
+   "files": 1,
+   "units": [
+    "IN"
+   ]
+  },
+  {
+   "name": "CALI_BHC",
+   "files": 2,
+   "units": [
+    "IN"
+   ]
+  },
+  {
+   "name": "CALI_CAV",
+   "files": 1,
+   "units": [
+    "IN"
+   ]
+  },
+  {
+   "name": "CALI_FDC",
+   "files": 2,
+   "units": [
+    "IN"
+   ]
+  },
+  {
+   "name": "CALI_LDT",
+   "files": 1,
+   "units": [
+    "IN"
+   ]
+  },
+  {
+   "name": "CALIPER",
+   "files": 1016,
+   "units": [
+    "INCH"
+   ]
+  },
+  {
+   "name": "CALIPERL",
+   "files": 668,
+   "units": [
+    "INCH"
+   ]
+  },
+  {
+   "name": "CALM",
+   "files": 3,
+   "units": [
+    "IN"
+   ]
+  },
+  {
+   "name": "CALN",
+   "files": 135,
+   "units": [
+    "IN"
+   ]
+  },
+  {
+   "name": "CALR",
+   "files": 4,
+   "units": [
+    "IN"
+   ]
+  },
+  {
+   "name": "CALX",
+   "files": 8,
+   "units": [
+    "IN"
+   ]
+  },
+  {
+   "name": "CALY",
+   "files": 8,
+   "units": [
+    "IN"
+   ]
+  },
+  {
+   "name": "CALY_1",
+   "files": 1,
+   "units": [
+    "IN"
+   ]
+  },
+  {
+   "name": "CAPD",
+   "files": 2,
+   "units": [
+    "IN"
+   ]
+  },
+  {
+   "name": "CCL",
+   "files": 1675,
+   "units": [
+    "CPS",
+    "DELT-CPS"
+   ]
+  },
+  {
+   "name": "CCL2",
+   "files": 15,
+   "units": []
+  },
+  {
+   "name": "CCL3",
+   "files": 1,
+   "units": []
+  },
+  {
+   "name": "CCLPEREF1",
+   "files": 1,
+   "units": []
+  },
+  {
+   "name": "CCLPERF1",
+   "files": 59,
+   "units": []
+  },
+  {
+   "name": "CCLperf1",
+   "files": 33,
+   "units": []
+  },
+  {
+   "name": "CCLPERF2",
+   "files": 56,
+   "units": []
+  },
+  {
+   "name": "CCLperf2",
+   "files": 29,
+   "units": []
+  },
+  {
+   "name": "CCLPERF3",
+   "files": 51,
+   "units": []
+  },
+  {
+   "name": "CCLperf3",
+   "files": 30,
+   "units": []
+  },
+  {
+   "name": "CCLPERF4",
+   "files": 29,
+   "units": []
+  },
+  {
+   "name": "CCLperf4",
+   "files": 16,
+   "units": []
+  },
+  {
+   "name": "CCLPERF5",
+   "files": 3,
+   "units": []
+  },
+  {
+   "name": "CCLperf5",
+   "files": 1,
+   "units": []
+  },
+  {
+   "name": "CCLPERF6",
+   "files": 2,
+   "units": []
+  },
+  {
+   "name": "CCLPERFR2",
+   "files": 1,
+   "units": []
+  },
+  {
+   "name": "CCLPERFR3",
+   "files": 1,
+   "units": []
+  },
+  {
+   "name": "CCLperfs1",
+   "files": 3,
+   "units": []
+  },
+  {
+   "name": "CCLperfs2",
+   "files": 3,
+   "units": []
+  },
+  {
+   "name": "CCLperfs3",
+   "files": 3,
+   "units": []
+  },
+  {
+   "name": "CCLperfs4",
+   "files": 1,
+   "units": []
+  },
+  {
+   "name": "CDAL",
+   "files": 1,
+   "units": [
+    "INCH"
+   ]
+  },
+  {
+   "name": "CEID",
+   "files": 1,
+   "units": []
+  },
+  {
+   "name": "CF90",
+   "files": 6,
+   "units": [
+    "mmo/m"
+   ]
+  },
+  {
+   "name": "CFTC",
+   "files": 3,
+   "units": [
+    "CPS"
+   ]
+  },
+  {
+   "name": "CGDT",
+   "files": 1,
+   "units": [
+    "LB"
+   ]
+  },
+  {
+   "name": "CGXT",
+   "files": 4,
+   "units": [
+    "DEGF"
+   ]
+  },
+  {
+   "name": "CIA90_2",
+   "files": 1,
+   "units": [
+    "MMHO/M"
+   ]
+  },
+  {
+   "name": "CILD",
+   "files": 574,
+   "units": [
+    "MMHO",
+    "MMHO-M",
+    "mmho-m",
+    "MMHO/M"
+   ]
+  },
+  {
+   "name": "CILD2",
+   "files": 9,
+   "units": [
+    "CPS"
+   ]
+  },
+  {
+   "name": "CILM",
+   "files": 70,
+   "units": [
+    "MMHO-M",
+    "mmho-m",
+    "MMHO/M"
+   ]
+  },
+  {
+   "name": "CLDC",
+   "files": 5,
+   "units": [
+    "IN"
+   ]
+  },
+  {
+   "name": "CLL3",
+   "files": 72,
+   "units": [
+    "mmho-m",
+    "MMHO/M"
+   ]
+  },
+  {
+   "name": "CLLD",
+   "files": 1,
+   "units": [
+    "MMHO"
+   ]
+  },
+  {
+   "name": "CN",
+   "files": 4,
+   "units": [
+    "%",
+    "PU"
+   ]
+  },
+  {
+   "name": "CNC",
+   "files": 15,
+   "units": [
+    "%",
+    "FRAC",
+    "PU",
+    "V/V"
+   ]
+  },
+  {
+   "name": "CNCF",
+   "files": 2,
+   "units": [
+    "%",
+    "frac"
+   ]
+  },
+  {
+   "name": "CNDL",
+   "files": 329,
+   "units": [
+    "PU"
+   ]
+  },
+  {
+   "name": "CNL",
+   "files": 2,
+   "units": [
+    "%"
+   ]
+  },
+  {
+   "name": "CNLS",
+   "files": 348,
+   "units": [
+    "PU",
+    "pu"
+   ]
+  },
+  {
+   "name": "CNLSC",
+   "files": 4,
+   "units": [
+    "cps"
+   ]
+  },
+  {
+   "name": "CNP",
+   "files": 1,
+   "units": [
+    "FRAC"
+   ]
+  },
+  {
+   "name": "CNPOR",
+   "files": 570,
+   "units": [
+    "PU",
+    "pu"
+   ]
+  },
+  {
+   "name": "CNS",
+   "files": 7,
+   "units": [
+    "FRAC"
+   ]
+  },
+  {
+   "name": "CNSS",
+   "files": 329,
+   "units": [
+    "PU"
+   ]
+  },
+  {
+   "name": "CNSSC",
+   "files": 4,
+   "units": [
+    "cps"
+   ]
+  },
+  {
+   "name": "CNTC",
+   "files": 3,
+   "units": [
+    "CPS"
+   ]
+  },
+  {
+   "name": "CO10",
+   "files": 17,
+   "units": [
+    "mmo/m"
+   ]
+  },
+  {
+   "name": "CO20",
+   "files": 17,
+   "units": [
+    "mmo/m"
+   ]
+  },
+  {
+   "name": "CO30",
+   "files": 17,
+   "units": [
+    "mmo/m"
+   ]
+  },
+  {
+   "name": "CO6",
+   "files": 1,
+   "units": [
+    "mmo/m"
+   ]
+  },
+  {
+   "name": "CO60",
+   "files": 17,
+   "units": [
+    "mmo/m"
+   ]
+  },
+  {
+   "name": "CO90",
+   "files": 23,
+   "units": [
+    "mmo/m"
+   ]
+  },
+  {
+   "name": "COMP",
+   "files": 1338,
+   "units": [
+    "G/CC"
+   ]
+  },
+  {
+   "name": "COND",
+   "files": 10,
+   "units": [
+    "MMHO/M"
+   ]
+  },
+  {
+   "name": "COND(DI)",
+   "files": 1278,
+   "units": [
+    "CPS",
+    "MMHO/M"
+   ]
+  },
+  {
+   "name": "COND(MI)",
+   "files": 376,
+   "units": [
+    "MMHO/M"
+   ]
+  },
+  {
+   "name": "COND2",
+   "files": 1,
+   "units": [
+    "CPS"
+   ]
+  },
+  {
+   "name": "CORR",
+   "files": 1,
+   "units": [
+    "G/CC"
+   ]
+  },
+  {
+   "name": "CS",
+   "files": 1,
+   "units": [
+    "F/HR"
+   ]
+  },
+  {
+   "name": "CT10",
+   "files": 20,
+   "units": [
+    "MMO/M",
+    "mmo/m"
+   ]
+  },
+  {
+   "name": "CT20",
+   "files": 20,
+   "units": [
+    "MMO/M",
+    "mmo/m"
+   ]
+  },
+  {
+   "name": "CT30",
+   "files": 20,
+   "units": [
+    "MMO/M",
+    "mmo/m"
+   ]
+  },
+  {
+   "name": "CT6",
+   "files": 1,
+   "units": [
+    "mmo/m"
+   ]
+  },
+  {
+   "name": "CT60",
+   "files": 20,
+   "units": [
+    "MMO/M",
+    "mmo/m"
+   ]
+  },
+  {
+   "name": "CT90",
+   "files": 26,
+   "units": [
+    "MMO/M",
+    "mmo/m"
+   ]
+  },
+  {
+   "name": "CURRENT",
+   "files": 2,
+   "units": [
+    "UA"
+   ]
+  },
+  {
+   "name": "D DIFF",
+   "files": 1,
+   "units": [
+    "FT"
+   ]
+  },
+  {
+   "name": "DCAL",
+   "files": 788,
+   "units": [
+    "IN",
+    "in",
+    "INCH"
+   ]
+  },
+  {
+   "name": "DCAL1",
+   "files": 1,
+   "units": [
+    "in"
+   ]
+  },
+  {
+   "name": "DCAL_1",
+   "files": 1,
+   "units": [
+    "IN"
+   ]
+  },
+  {
+   "name": "DCOR",
+   "files": 6,
+   "units": [
+    "G/C3",
+    "G/CC"
+   ]
+  },
+  {
+   "name": "DEL TEMP",
+   "files": 1264,
+   "units": [
+    "DEG F"
+   ]
+  },
+  {
+   "name": "DEN",
+   "files": 9,
+   "units": [
+    "%",
+    "G/C3",
+    "G/CC"
+   ]
+  },
+  {
+   "name": "DEN(CDL)",
+   "files": 1706,
+   "units": [
+    "G/CC"
+   ]
+  },
+  {
+   "name": "DEN(LS)",
+   "files": 8,
+   "units": [
+    "CPS",
+    "G/CC"
+   ]
+  },
+  {
+   "name": "DEN(SS)",
+   "files": 3,
+   "units": [
+    "CPS",
+    "G/CC"
+   ]
+  },
+  {
+   "name": "DEPT",
+   "files": 4566,
+   "units": [
+    "F",
+    "f",
+    "FT"
+   ]
+  },
+  {
+   "name": "DEPTH",
+   "files": 5,
+   "units": [
+    "F",
+    "FT"
+   ]
+  },
+  {
+   "name": "Depth",
+   "files": 1,
+   "units": [
+    "ft"
+   ]
+  },
+  {
+   "name": "DEV",
+   "files": 1,
+   "units": [
+    "DEG"
+   ]
+  },
+  {
+   "name": "DEVI",
+   "files": 26,
+   "units": [
+    "DEG"
+   ]
+  },
+  {
+   "name": "DFL",
+   "files": 8,
+   "units": [
+    "OHMM"
+   ]
+  },
+  {
+   "name": "DGA",
+   "files": 1,
+   "units": [
+    "GM/CC"
+   ]
+  },
+  {
+   "name": "DI",
+   "files": 15,
+   "units": [
+    "in"
+   ]
+  },
+  {
+   "name": "DISTANCE",
+   "files": 1,
+   "units": [
+    "FT"
+   ]
+  },
+  {
+   "name": "DLIM",
+   "files": 22,
+   "units": [
+    "decp"
+   ]
+  },
+  {
+   "name": "DPDL",
+   "files": 23,
+   "units": [
+    "%"
+   ]
+  },
+  {
+   "name": "DPH1",
+   "files": 4,
+   "units": [
+    "%"
+   ]
+  },
+  {
+   "name": "DPH8",
+   "files": 1,
+   "units": [
+    "ft3/ft3"
+   ]
+  },
+  {
+   "name": "DPHD",
+   "files": 17,
+   "units": [
+    "decp",
+    "POROSITY"
+   ]
+  },
+  {
+   "name": "DPHI",
+   "files": 92,
+   "units": [
+    "%",
+    "DECP",
+    "decp",
+    "FRAC"
+   ]
+  },
+  {
+   "name": "DPHL",
+   "files": 1,
+   "units": [
+    "POROSITY"
+   ]
+  },
+  {
+   "name": "DPHS",
+   "files": 23,
+   "units": [
+    "decp",
+    "POROSITY"
+   ]
+  },
+  {
+   "name": "DPHZ",
+   "files": 5,
+   "units": [
+    "%",
+    "CFCF",
+    "ft3/ft3"
+   ]
+  },
+  {
+   "name": "DPLS",
+   "files": 104,
+   "units": [
+    "%"
+   ]
+  },
+  {
+   "name": "DPOR",
+   "files": 816,
+   "units": [
+    "%",
+    "ft3/ft3",
+    "PCNT",
+    "PERC",
+    "PERCENT",
+    "PU",
+    "pu",
+    "V/V"
+   ]
+  },
+  {
+   "name": "DPRD",
+   "files": 4,
+   "units": [
+    "PERC",
+    "V/V"
+   ]
+  },
+  {
+   "name": "DPRL",
+   "files": 4,
+   "units": [
+    "PERC",
+    "V/V"
+   ]
+  },
+  {
+   "name": "DPRS",
+   "files": 4,
+   "units": [
+    "PERC",
+    "V/V"
+   ]
+  },
+  {
+   "name": "DPSS",
+   "files": 26,
+   "units": [
+    "%"
+   ]
+  },
+  {
+   "name": "DRH1",
+   "files": 4,
+   "units": [
+    "g/cc"
+   ]
+  },
+  {
+   "name": "DRHO",
+   "files": 213,
+   "units": [
+    "G/C3",
+    "G/CC",
+    "g/cc",
+    "KG/M3"
+   ]
+  },
+  {
+   "name": "DT",
+   "files": 338,
+   "units": [
+    "US/F",
+    "USEC/FT",
+    "usec/ft",
+    "USPF",
+    "uspf"
+   ]
+  },
+  {
+   "name": "DT24",
+   "files": 1,
+   "units": [
+    "US/F"
+   ]
+  },
+  {
+   "name": "DT35",
+   "files": 2,
+   "units": [
+    "US/F"
+   ]
+  },
+  {
+   "name": "DTCM",
+   "files": 1,
+   "units": [
+    "US/F"
+   ]
+  },
+  {
+   "name": "DTCO",
+   "files": 1,
+   "units": [
+    "US/F"
+   ]
+  },
+  {
+   "name": "DTEMP",
+   "files": 10,
+   "units": [
+    "DEG F"
+   ]
+  },
+  {
+   "name": "DTLF",
+   "files": 1,
+   "units": [
+    "US/F"
+   ]
+  },
+  {
+   "name": "DTLN",
+   "files": 1,
+   "units": [
+    "US/F"
+   ]
+  },
+  {
+   "name": "DTMP",
+   "files": 106,
+   "units": [
+    "DEGF",
+    "degF"
+   ]
+  },
+  {
+   "name": "DTMP2",
+   "files": 1,
+   "units": [
+    "DEGF"
+   ]
+  },
+  {
+   "name": "E DEV",
+   "files": 1,
+   "units": [
+    "FT"
+   ]
+  },
+  {
+   "name": "EDPH",
+   "files": 1,
+   "units": [
+    "FRAC"
+   ]
+  },
+  {
+   "name": "ENPH",
+   "files": 1,
+   "units": [
+    "DECP"
+   ]
+  },
+  {
+   "name": "EPE",
+   "files": 1,
+   "units": []
+  },
+  {
+   "name": "EPOR",
+   "files": 1,
+   "units": [
+    "PU"
+   ]
+  },
+  {
+   "name": "ERHO",
+   "files": 1,
+   "units": [
+    "G/CC"
+   ]
+  },
+  {
+   "name": "FEFE",
+   "files": 4,
+   "units": [
+    "OHMM"
+   ]
+  },
+  {
+   "name": "FZ",
+   "files": 1,
+   "units": [
+    "----"
+   ]
+  },
+  {
+   "name": "GAMMA",
+   "files": 1731,
+   "units": [
+    "API-GR"
+   ]
+  },
+  {
+   "name": "GGCE",
+   "files": 4,
+   "units": [
+    "GAPI"
+   ]
+  },
+  {
+   "name": "GGRM",
+   "files": 1,
+   "units": [
+    "GAPI"
+   ]
+  },
+  {
+   "name": "GK1",
+   "files": 2,
+   "units": [
+    "GAPI"
+   ]
+  },
+  {
+   "name": "GKCL",
+   "files": 4,
+   "units": [
+    "GAPI"
+   ]
+  },
+  {
+   "name": "GKUT",
+   "files": 4,
+   "units": [
+    "GAPI"
+   ]
+  },
+  {
+   "name": "GMGC",
+   "files": 1,
+   "units": [
+    "GAPI"
+   ]
+  },
+  {
+   "name": "GMPO",
+   "files": 1,
+   "units": [
+    "PERC"
+   ]
+  },
+  {
+   "name": "GMTH",
+   "files": 1,
+   "units": [
+    "PPM"
+   ]
+  },
+  {
+   "name": "GMUR",
+   "files": 1,
+   "units": [
+    "PPM"
+   ]
+  },
+  {
+   "name": "GR",
+   "files": 2719,
+   "units": [
+    "API",
+    "api",
+    "API-GR",
+    "CPS",
+    "cps",
+    "GAPI"
+   ]
+  },
+  {
+   "name": "gR",
+   "files": 1,
+   "units": [
+    "GAPI"
+   ]
+  },
+  {
+   "name": "GR1",
+   "files": 1,
+   "units": [
+    "GAPI"
+   ]
+  },
+  {
+   "name": "GR2",
+   "files": 1,
+   "units": []
+  },
+  {
+   "name": "GR_BHC",
+   "files": 3,
+   "units": [
+    "GAPI"
+   ]
+  },
+  {
+   "name": "GR_CAV",
+   "files": 1,
+   "units": [
+    "GAPI"
+   ]
+  },
+  {
+   "name": "GR_DIL",
+   "files": 14,
+   "units": [
+    "GAPI"
+   ]
+  },
+  {
+   "name": "GR_FDC",
+   "files": 14,
+   "units": [
+    "GAPI"
+   ]
+  },
+  {
+   "name": "GR_LDT",
+   "files": 1,
+   "units": [
+    "GAPI"
+   ]
+  },
+  {
+   "name": "GR_ML",
+   "files": 1,
+   "units": [
+    "GAPI"
+   ]
+  },
+  {
+   "name": "GR_ZDL",
+   "files": 1,
+   "units": []
+  },
+  {
+   "name": "GRD",
+   "files": 1,
+   "units": [
+    "OHMM"
+   ]
+  },
+  {
+   "name": "GRK",
+   "files": 4,
+   "units": [
+    "GAPI"
+   ]
+  },
+  {
+   "name": "GRKT",
+   "files": 4,
+   "units": [
+    "GAPI"
+   ]
+  },
+  {
+   "name": "GRPD",
+   "files": 2,
+   "units": [
+    "API"
+   ]
+  },
+  {
+   "name": "GRSG",
+   "files": 1,
+   "units": [
+    "API"
+   ]
+  },
+  {
+   "name": "GRTH",
+   "files": 4,
+   "units": [
+    "GAPI"
+   ]
+  },
+  {
+   "name": "GRTO",
+   "files": 4,
+   "units": [
+    "GAPI"
+   ]
+  },
+  {
+   "name": "GRUR",
+   "files": 4,
+   "units": [
+    "GAPI"
+   ]
+  },
+  {
+   "name": "GSXT",
+   "files": 1,
+   "units": [
+    "DEGF"
+   ]
+  },
+  {
+   "name": "H-CALI",
+   "files": 1,
+   "units": [
+    "IN"
+   ]
+  },
+  {
+   "name": "H-GR",
+   "files": 1,
+   "units": [
+    "GAPI"
+   ]
+  },
+  {
+   "name": "HDAR",
+   "files": 3,
+   "units": [
+    "IN"
+   ]
+  },
+  {
+   "name": "HDCN",
+   "files": 4,
+   "units": [
+    "MMHO"
+   ]
+  },
+  {
+   "name": "HDEN",
+   "files": 4,
+   "units": [
+    "G/C3",
+    "G/CC"
+   ]
+  },
+  {
+   "name": "HDRA",
+   "files": 5,
+   "units": [
+    "G/CC"
+   ]
+  },
+  {
+   "name": "HDRS",
+   "files": 8,
+   "units": [
+    "OHMM"
+   ]
+  },
+  {
+   "name": "HMCN",
+   "files": 3,
+   "units": [
+    "MMHO"
+   ]
+  },
+  {
+   "name": "HMIN",
+   "files": 4,
+   "units": [
+    "OHMM"
+   ]
+  },
+  {
+   "name": "HMNO",
+   "files": 4,
+   "units": [
+    "OHMM"
+   ]
+  },
+  {
+   "name": "HMRS",
+   "files": 8,
+   "units": [
+    "OHMM"
+   ]
+  },
+  {
+   "name": "HNPO",
+   "files": 1,
+   "units": [
+    "FRAC"
+   ]
+  },
+  {
+   "name": "HRD1",
+   "files": 1,
+   "units": [
+    "CPS"
+   ]
+  },
+  {
+   "name": "HRD2",
+   "files": 1,
+   "units": [
+    "CPS"
+   ]
+  },
+  {
+   "name": "HRT",
+   "files": 3,
+   "units": [
+    "OHMM"
+   ]
+  },
+  {
+   "name": "HTNP",
+   "files": 1,
+   "units": [
+    "FRAC"
+   ]
+  },
+  {
+   "name": "HVOL",
+   "files": 2,
+   "units": [
+    "F3"
+   ]
+  },
+  {
+   "name": "HVOLTA",
+   "files": 142,
+   "units": [
+    "V"
+   ]
+  },
+  {
+   "name": "IA10_2",
+   "files": 1,
+   "units": [
+    "OHM-M"
+   ]
+  },
+  {
+   "name": "IA20_2",
+   "files": 1,
+   "units": [
+    "OHM-M"
+   ]
+  },
+  {
+   "name": "IA30_2",
+   "files": 1,
+   "units": [
+    "OHM-M"
+   ]
+  },
+  {
+   "name": "IA60_2",
+   "files": 1,
+   "units": [
+    "OHM-M"
+   ]
+  },
+  {
+   "name": "IA90_2",
+   "files": 1,
+   "units": [
+    "OHM-M"
+   ]
+  },
+  {
+   "name": "IL",
+   "files": 1,
+   "units": [
+    "OHMM"
+   ]
+  },
+  {
+   "name": "ILD",
+   "files": 184,
+   "units": [
+    "OHM-M",
+    "OHMM",
+    "ohmm"
+   ]
+  },
+  {
+   "name": "ILM",
+   "files": 172,
+   "units": [
+    "OHM-M",
+    "OHMM"
+   ]
+  },
+  {
+   "name": "ITT",
+   "files": 282,
+   "units": [
+    "MSEC",
+    "msec",
+    "S"
+   ]
+  },
+  {
+   "name": "ITTI",
+   "files": 20,
+   "units": [
+    "US",
+    "us"
+   ]
+  },
+  {
+   "name": "ITTT",
+   "files": 26,
+   "units": [
+    "US",
+    "us"
+   ]
+  },
+  {
+   "name": "K",
+   "files": 2,
+   "units": [
+    "%"
+   ]
+  },
+  {
+   "name": "KTH",
+   "files": 4,
+   "units": [
+    "API",
+    "GAPI"
+   ]
+  },
+  {
+   "name": "LAT",
+   "files": 1,
+   "units": [
+    "OHMM"
+   ]
+  },
+  {
+   "name": "LATERAL",
+   "files": 6,
+   "units": [
+    "OHM-M"
+   ]
+  },
+  {
+   "name": "LGRD",
+   "files": 1,
+   "units": [
+    "OHM-M"
+   ]
+  },
+  {
+   "name": "LL8",
+   "files": 2,
+   "units": [
+    "OHMM"
+   ]
+  },
+  {
+   "name": "LLD",
+   "files": 1,
+   "units": [
+    "OHMM"
+   ]
+  },
+  {
+   "name": "LLS",
+   "files": 1,
+   "units": [
+    "OHMM"
+   ]
+  },
+  {
+   "name": "LN",
+   "files": 1,
+   "units": [
+    "OHMM"
+   ]
+  },
+  {
+   "name": "LSD",
+   "files": 81,
+   "units": [
+    "cps"
+   ]
+  },
+  {
+   "name": "LSN",
+   "files": 2,
+   "units": [
+    "CPS"
+   ]
+  },
+  {
+   "name": "LSPD",
+   "files": 486,
+   "units": [
+    "fpm",
+    "FT/MIN",
+    "ft/min"
+   ]
+  },
+  {
+   "name": "LTEN",
+   "files": 601,
+   "units": [
+    "LB",
+    "lb"
+   ]
+  },
+  {
+   "name": "LWT",
+   "files": 1,
+   "units": [
+    "LB"
+   ]
+  },
+  {
+   "name": "LWTLB",
+   "files": 129,
+   "units": [
+    "LB"
+   ]
+  },
+  {
+   "name": "M0R1",
+   "files": 1,
+   "units": [
+    "OHMM"
+   ]
+  },
+  {
+   "name": "M0R2",
+   "files": 1,
+   "units": [
+    "OHMM"
+   ]
+  },
+  {
+   "name": "M0R3",
+   "files": 1,
+   "units": [
+    "OHMM"
+   ]
+  },
+  {
+   "name": "M0R6",
+   "files": 1,
+   "units": [
+    "OHMM"
+   ]
+  },
+  {
+   "name": "M0R9",
+   "files": 1,
+   "units": [
+    "OHMM"
+   ]
+  },
+  {
+   "name": "M0RX",
+   "files": 1,
+   "units": [
+    "OHMM"
+   ]
+  },
+  {
+   "name": "M2R1",
+   "files": 3,
+   "units": [
+    "OHMM"
+   ]
+  },
+  {
+   "name": "M2R2",
+   "files": 3,
+   "units": [
+    "OHMM"
+   ]
+  },
+  {
+   "name": "M2R3",
+   "files": 3,
+   "units": [
+    "OHMM"
+   ]
+  },
+  {
+   "name": "M2R6",
+   "files": 3,
+   "units": [
+    "OHMM"
+   ]
+  },
+  {
+   "name": "M2R9",
+   "files": 3,
+   "units": [
+    "OHMM"
+   ]
+  },
+  {
+   "name": "M2RX",
+   "files": 3,
+   "units": [
+    "OHMM"
+   ]
+  },
+  {
+   "name": "M4R1",
+   "files": 1,
+   "units": [
+    "OHMM"
+   ]
+  },
+  {
+   "name": "M4R2",
+   "files": 1,
+   "units": [
+    "OHMM"
+   ]
+  },
+  {
+   "name": "M4R3",
+   "files": 1,
+   "units": [
+    "OHMM"
+   ]
+  },
+  {
+   "name": "M4R6",
+   "files": 1,
+   "units": [
+    "OHMM"
+   ]
+  },
+  {
+   "name": "M4R9",
+   "files": 1,
+   "units": [
+    "OHMM"
+   ]
+  },
+  {
+   "name": "M4RX",
+   "files": 1,
+   "units": [
+    "OHMM"
+   ]
+  },
+  {
+   "name": "MBVI",
+   "files": 1,
+   "units": [
+    "DEC"
+   ]
+  },
+  {
+   "name": "MCAL",
+   "files": 395,
+   "units": [
+    "IN",
+    "in"
+   ]
+  },
+  {
+   "name": "MCBWD",
+   "files": 1,
+   "units": []
+  },
+  {
+   "name": "MEL15",
+   "files": 234,
+   "units": [
+    "OHM-M"
+   ]
+  },
+  {
+   "name": "MEL20",
+   "files": 234,
+   "units": [
+    "OHM-M"
+   ]
+  },
+  {
+   "name": "MELCAL",
+   "files": 230,
+   "units": [
+    "IN"
+   ]
+  },
+  {
+   "name": "MFFI",
+   "files": 1,
+   "units": [
+    "DEC"
+   ]
+  },
+  {
+   "name": "MI",
+   "files": 408,
+   "units": [
+    "OHM-M",
+    "Ohm-m"
+   ]
+  },
+  {
+   "name": "MINMK",
+   "files": 178,
+   "units": []
+  },
+  {
+   "name": "MINV",
+   "files": 43,
+   "units": [
+    "OHM-M",
+    "OHMM",
+    "ohmm"
+   ]
+  },
+  {
+   "name": "MLAT",
+   "files": 1,
+   "units": [
+    "OHMM"
+   ]
+  },
+  {
+   "name": "MN",
+   "files": 407,
+   "units": [
+    "OHM-M",
+    "Ohm-m"
+   ]
+  },
+  {
+   "name": "Mn",
+   "files": 1,
+   "units": [
+    "OHM-M"
+   ]
+  },
+  {
+   "name": "MNOR",
+   "files": 39,
+   "units": [
+    "OHM-M",
+    "OHMM",
+    "ohmm"
+   ]
+  },
+  {
+   "name": "MNRL",
+   "files": 5,
+   "units": [
+    "OHMM"
+   ]
+  },
+  {
+   "name": "MPERM14",
+   "files": 1,
+   "units": []
+  },
+  {
+   "name": "MPHI",
+   "files": 1,
+   "units": [
+    "DEC"
+   ]
+  },
+  {
+   "name": "MSFL",
+   "files": 6,
+   "units": [
+    "OHMM"
+   ]
+  },
+  {
+   "name": "MSFU",
+   "files": 1,
+   "units": [
+    "OHMM"
+   ]
+  },
+  {
+   "name": "N DEV",
+   "files": 1,
+   "units": [
+    "FT"
+   ]
+  },
+  {
+   "name": "NEU",
+   "files": 1532,
+   "units": [
+    "CPS",
+    "cps",
+    "NAPI"
+   ]
+  },
+  {
+   "name": "NEU2",
+   "files": 1,
+   "units": [
+    "CPS"
+   ]
+  },
+  {
+   "name": "NEUT",
+   "files": 4,
+   "units": [
+    "%",
+    "SC/S"
+   ]
+  },
+  {
+   "name": "NEUT(F)",
+   "files": 1,
+   "units": [
+    "CPS"
+   ]
+  },
+  {
+   "name": "NEUT(N)",
+   "files": 1,
+   "units": [
+    "CPS"
+   ]
+  },
+  {
+   "name": "NEUTRON",
+   "files": 2,
+   "units": [
+    "API-N"
+   ]
+  },
+  {
+   "name": "NPDL",
+   "files": 23,
+   "units": [
+    "%"
+   ]
+  },
+  {
+   "name": "NPH1",
+   "files": 4,
+   "units": [
+    "%"
+   ]
+  },
+  {
+   "name": "NPHD",
+   "files": 17,
+   "units": [
+    "decp",
+    "POROSITY"
+   ]
+  },
+  {
+   "name": "NPHI",
+   "files": 116,
+   "units": [
+    "%",
+    "CFCF",
+    "DECP",
+    "decp",
+    "FRAC"
+   ]
+  },
+  {
+   "name": "NPHL",
+   "files": 23,
+   "units": [
+    "decp",
+    "POROSITY"
+   ]
+  },
+  {
+   "name": "NPHS",
+   "files": 23,
+   "units": [
+    "decp",
+    "POROSITY"
+   ]
+  },
+  {
+   "name": "NPLS",
+   "files": 103,
+   "units": [
+    "%"
+   ]
+  },
+  {
+   "name": "NPOR",
+   "files": 209,
+   "units": [
+    "%",
+    "FRAC",
+    "PERC",
+    "PERCENT",
+    "PU",
+    "pu",
+    "V/V"
+   ]
+  },
+  {
+   "name": "NPRD",
+   "files": 4,
+   "units": [
+    "PERC",
+    "V/V"
+   ]
+  },
+  {
+   "name": "NPRL",
+   "files": 6,
+   "units": [
+    "PCNT",
+    "PERC",
+    "V/V"
+   ]
+  },
+  {
+   "name": "NPRS",
+   "files": 4,
+   "units": [
+    "PERC",
+    "V/V"
+   ]
+  },
+  {
+   "name": "NPSS",
+   "files": 26,
+   "units": [
+    "%"
+   ]
+  },
+  {
+   "name": "NRAT",
+   "files": 4,
+   "units": [
+    "C/C"
+   ]
+  },
+  {
+   "name": "P1",
+   "files": 4,
+   "units": []
+  },
+  {
+   "name": "PDPE",
+   "files": 4,
+   "units": [
+    "B/E"
+   ]
+  },
+  {
+   "name": "PE",
+   "files": 482,
+   "units": [
+    "B/E",
+    "BARN",
+    "BARN/E",
+    "NONE",
+    "none"
+   ]
+  },
+  {
+   "name": "Pe",
+   "files": 7,
+   "units": [
+    "BARN"
+   ]
+  },
+  {
+   "name": "PECLN",
+   "files": 7,
+   "units": []
+  },
+  {
+   "name": "PEDN",
+   "files": 3,
+   "units": [
+    "B/E"
+   ]
+  },
+  {
+   "name": "PEF",
+   "files": 5,
+   "units": []
+  },
+  {
+   "name": "PEF8",
+   "files": 1,
+   "units": []
+  },
+  {
+   "name": "PEFL",
+   "files": 1,
+   "units": [
+    "B/E"
+   ]
+  },
+  {
+   "name": "PEFS",
+   "files": 1,
+   "units": [
+    "B/E"
+   ]
+  },
+  {
+   "name": "PEFZ",
+   "files": 5,
+   "units": [
+    "B/E"
+   ]
+  },
+  {
+   "name": "PEL",
+   "files": 1,
+   "units": [
+    "B/E"
+   ]
+  },
+  {
+   "name": "PHID",
+   "files": 4,
+   "units": [
+    "DECP"
+   ]
+  },
+  {
+   "name": "PHIN",
+   "files": 4,
+   "units": [
+    "DECP"
+   ]
+  },
+  {
+   "name": "PHOTO EL",
+   "files": 1,
+   "units": [
+    "BARNS/E"
+   ]
+  },
+  {
+   "name": "PIRM",
+   "files": 2,
+   "units": [
+    "OHMM"
+   ]
+  },
+  {
+   "name": "PMRI",
+   "files": 1,
+   "units": [
+    "MD"
+   ]
+  },
+  {
+   "name": "POR(DEN)",
+   "files": 1708,
+   "units": [
+    "PERCENT"
+   ]
+  },
+  {
+   "name": "POR(EFF)",
+   "files": 2,
+   "units": [
+    "PERCENT"
+   ]
+  },
+  {
+   "name": "POR(NEU)",
+   "files": 1597,
+   "units": [
+    "PERCENT"
+   ]
+  },
+  {
+   "name": "PORA",
+   "files": 2,
+   "units": [
+    "%"
+   ]
+  },
+  {
+   "name": "PORD",
+   "files": 1,
+   "units": [
+    "%"
+   ]
+  },
+  {
+   "name": "PORS",
+   "files": 1,
+   "units": [
+    "%"
+   ]
+  },
+  {
+   "name": "PORZ",
+   "files": 16,
+   "units": [
+    "%",
+    "FRAC",
+    "PU"
+   ]
+  },
+  {
+   "name": "PORZC",
+   "files": 1,
+   "units": [
+    "frac"
+   ]
+  },
+  {
+   "name": "POTA",
+   "files": 4,
+   "units": [
+    "%"
+   ]
+  },
+  {
+   "name": "ProbeHV",
+   "files": 1,
+   "units": [
+    "V"
+   ]
+  },
+  {
+   "name": "PXND",
+   "files": 1,
+   "units": [
+    "POROSITY"
+   ]
+  },
+  {
+   "name": "Q",
+   "files": 3,
+   "units": []
+  },
+  {
+   "name": "R20O",
+   "files": 1,
+   "units": [
+    "OHMM"
+   ]
+  },
+  {
+   "name": "R30O",
+   "files": 3,
+   "units": [
+    "OHMM"
+   ]
+  },
+  {
+   "name": "R30T",
+   "files": 1,
+   "units": [
+    "OHMM"
+   ]
+  },
+  {
+   "name": "R40O",
+   "files": 4,
+   "units": [
+    "OHMM"
+   ]
+  },
+  {
+   "name": "R40T",
+   "files": 1,
+   "units": [
+    "OHMM"
+   ]
+  },
+  {
+   "name": "R60O",
+   "files": 4,
+   "units": [
+    "OHMM"
+   ]
+  },
+  {
+   "name": "R60T",
+   "files": 1,
+   "units": [
+    "OHMM"
+   ]
+  },
+  {
+   "name": "R85O",
+   "files": 3,
+   "units": [
+    "OHMM"
+   ]
+  },
+  {
+   "name": "R85T",
+   "files": 1,
+   "units": [
+    "OHMM"
+   ]
+  },
+  {
+   "name": "RALM",
+   "files": 1,
+   "units": [
+    "OHM-M"
+   ]
+  },
+  {
+   "name": "RB",
+   "files": 1,
+   "units": [
+    "DEG"
+   ]
+  },
+  {
+   "name": "RCFT",
+   "files": 1,
+   "units": [
+    "CPS"
+   ]
+  },
+  {
+   "name": "RCNT",
+   "files": 1,
+   "units": [
+    "CPS"
+   ]
+  },
+  {
+   "name": "RDLI",
+   "files": 1,
+   "units": [
+    "ohmm"
+   ]
+  },
+  {
+   "name": "REID",
+   "files": 1,
+   "units": []
+  },
+  {
+   "name": "REIM",
+   "files": 1,
+   "units": []
+  },
+  {
+   "name": "RES",
+   "files": 4,
+   "units": [
+    "OHM-M",
+    "OHMM"
+   ]
+  },
+  {
+   "name": "RES(8N)",
+   "files": 1,
+   "units": [
+    "OHM-M"
+   ]
+  },
+  {
+   "name": "RES(DG)",
+   "files": 1226,
+   "units": [
+    "OHM-M"
+   ]
+  },
+  {
+   "name": "RES(DI)",
+   "files": 1568,
+   "units": [
+    "OHM-M"
+   ]
+  },
+  {
+   "name": "RES(GRD)",
+   "files": 353,
+   "units": [
+    "CPS",
+    "OHM-M"
+   ]
+  },
+  {
+   "name": "RES(MG)",
+   "files": 1,
+   "units": [
+    "OHM-M"
+   ]
+  },
+  {
+   "name": "RES(MI)",
+   "files": 1573,
+   "units": [
+    "OHM-M"
+   ]
+  },
+  {
+   "name": "RES(SG)",
+   "files": 32,
+   "units": [
+    "OHM-M"
+   ]
+  },
+  {
+   "name": "RF10",
+   "files": 6,
+   "units": [
+    "ohmm"
+   ]
+  },
+  {
+   "name": "RF20",
+   "files": 6,
+   "units": [
+    "ohmm"
+   ]
+  },
+  {
+   "name": "RF30",
+   "files": 6,
+   "units": [
+    "ohmm"
+   ]
+  },
+  {
+   "name": "RF60",
+   "files": 6,
+   "units": [
+    "ohmm"
+   ]
+  },
+  {
+   "name": "RF90",
+   "files": 6,
+   "units": [
+    "ohmm"
+   ]
+  },
+  {
+   "name": "RFOC",
+   "files": 13,
+   "units": [
+    "OHMM"
+   ]
+  },
+  {
+   "name": "RH\u000fB",
+   "files": 1,
+   "units": [
+    "G/CG"
+   ]
+  },
+  {
+   "name": "RHO8",
+   "files": 1,
+   "units": [
+    "G/CC"
+   ]
+  },
+  {
+   "name": "RHOB",
+   "files": 950,
+   "units": [
+    "G/C3",
+    "G/CC",
+    "g/cc",
+    "KG/M3"
+   ]
+  },
+  {
+   "name": "RHOC",
+   "files": 802,
+   "units": [
+    "G/CC",
+    "g/cc"
+   ]
+  },
+  {
+   "name": "RHOZ",
+   "files": 6,
+   "units": [
+    "G/C3",
+    "G/CC"
+   ]
+  },
+  {
+   "name": "RILD",
+   "files": 791,
+   "units": [
+    "OHM-M",
+    "Ohm-m",
+    "OHM-M0",
+    "OHMM"
+   ]
+  },
+  {
+   "name": "rild",
+   "files": 3,
+   "units": [
+    "Ohm-m"
+   ]
+  },
+  {
+   "name": "RILM",
+   "files": 786,
+   "units": [
+    "OHM-M",
+    "Ohm-m",
+    "OHMM"
+   ]
+  },
+  {
+   "name": "rilm",
+   "files": 3,
+   "units": [
+    "Ohm-m"
+   ]
+  },
+  {
+   "name": "RILS",
+   "files": 3,
+   "units": [
+    "OHMM"
+   ]
+  },
+  {
+   "name": "RKTM",
+   "files": 1,
+   "units": [
+    "----"
+   ]
+  },
+  {
+   "name": "RKUM",
+   "files": 1,
+   "units": [
+    "----"
+   ]
+  },
+  {
+   "name": "RLL",
+   "files": 3,
+   "units": [
+    "OHMM"
+   ]
+  },
+  {
+   "name": "RLL3",
+   "files": 771,
+   "units": [
+    "OHM-M",
+    "Ohm-m",
+    "OHMM"
+   ]
+  },
+  {
+   "name": "RLL3F",
+   "files": 2,
+   "units": [
+    "Ohm-m"
+   ]
+  },
+  {
+   "name": "RLML",
+   "files": 10,
+   "units": [
+    "m.ohm",
+    "OHMM"
+   ]
+  },
+  {
+   "name": "RMLL",
+   "files": 3,
+   "units": [
+    "OHMM"
+   ]
+  },
+  {
+   "name": "RNML",
+   "files": 10,
+   "units": [
+    "m.ohm",
+    "OHMM"
+   ]
+  },
+  {
+   "name": "RO06",
+   "files": 1,
+   "units": [
+    "ohmm"
+   ]
+  },
+  {
+   "name": "RO10",
+   "files": 22,
+   "units": [
+    "ohmm"
+   ]
+  },
+  {
+   "name": "RO20",
+   "files": 22,
+   "units": [
+    "ohmm"
+   ]
+  },
+  {
+   "name": "RO30",
+   "files": 22,
+   "units": [
+    "ohmm"
+   ]
+  },
+  {
+   "name": "RO60",
+   "files": 22,
+   "units": [
+    "ohmm"
+   ]
+  },
+  {
+   "name": "RO90",
+   "files": 22,
+   "units": [
+    "ohmm"
+   ]
+  },
+  {
+   "name": "ROP",
+   "files": 1,
+   "units": [
+    "min/ft"
+   ]
+  },
+  {
+   "name": "RSFE",
+   "files": 1,
+   "units": [
+    "OHMM"
+   ]
+  },
+  {
+   "name": "RSFL",
+   "files": 1,
+   "units": [
+    "OHMM"
+   ]
+  },
+  {
+   "name": "RSFR",
+   "files": 1,
+   "units": [
+    "OHMM"
+   ]
+  },
+  {
+   "name": "RT",
+   "files": 30,
+   "units": [
+    "OHM-M",
+    "OHMM",
+    "ohmm"
+   ]
+  },
+  {
+   "name": "RT10",
+   "files": 27,
+   "units": [
+    "OHMM",
+    "ohmm"
+   ]
+  },
+  {
+   "name": "RT20",
+   "files": 27,
+   "units": [
+    "OHMM",
+    "ohmm"
+   ]
+  },
+  {
+   "name": "RT30",
+   "files": 27,
+   "units": [
+    "OHMM",
+    "ohmm"
+   ]
+  },
+  {
+   "name": "RT60",
+   "files": 27,
+   "units": [
+    "OHMM",
+    "ohmm"
+   ]
+  },
+  {
+   "name": "RT90",
+   "files": 27,
+   "units": [
+    "OHMM",
+    "ohmm"
+   ]
+  },
+  {
+   "name": "RT_2",
+   "files": 1,
+   "units": [
+    "OHM-M"
+   ]
+  },
+  {
+   "name": "RTAO",
+   "files": 4,
+   "units": [
+    "OHMM"
+   ]
+  },
+  {
+   "name": "RTAT",
+   "files": 1,
+   "units": [
+    "OHMM"
+   ]
+  },
+  {
+   "name": "RUTM",
+   "files": 1,
+   "units": [
+    "----"
+   ]
+  },
+  {
+   "name": "RWA",
+   "files": 22,
+   "units": [
+    "OHM-M",
+    "OHMM",
+    "ohmm"
+   ]
+  },
+  {
+   "name": "RXO",
+   "files": 27,
+   "units": [
+    "OHMM",
+    "ohmm"
+   ]
+  },
+  {
+   "name": "RXO8",
+   "files": 1,
+   "units": [
+    "OHMM"
+   ]
+  },
+  {
+   "name": "Rxo\\Rt",
+   "files": 4,
+   "units": []
+  },
+  {
+   "name": "RXO_2",
+   "files": 1,
+   "units": [
+    "OHM-M"
+   ]
+  },
+  {
+   "name": "RXOI",
+   "files": 1,
+   "units": [
+    "OHMM"
+   ]
+  },
+  {
+   "name": "RxoRt",
+   "files": 473,
+   "units": []
+  },
+  {
+   "name": "RXOZ",
+   "files": 3,
+   "units": [
+    "OHMM"
+   ]
+  },
+  {
+   "name": "RXRT",
+   "files": 2,
+   "units": [
+    "-"
+   ]
+  },
+  {
+   "name": "S1",
+   "files": 1,
+   "units": [
+    "mV"
+   ]
+  },
+  {
+   "name": "S2",
+   "files": 1,
+   "units": [
+    "mV"
+   ]
+  },
+  {
+   "name": "SCAL",
+   "files": 38,
+   "units": [
+    "IN",
+    "in"
+   ]
+  },
+  {
+   "name": "SFE",
+   "files": 1,
+   "units": [
+    "OHMM"
+   ]
+  },
+  {
+   "name": "SFL",
+   "files": 150,
+   "units": [
+    "OHM-M",
+    "OHMM"
+   ]
+  },
+  {
+   "name": "SFLU",
+   "files": 7,
+   "units": [
+    "OHMM"
+   ]
+  },
+  {
+   "name": "SFT2",
+   "files": 1,
+   "units": [
+    "DIM"
+   ]
+  },
+  {
+   "name": "SGRD",
+   "files": 10,
+   "units": [
+    "OHMM"
+   ]
+  },
+  {
+   "name": "SGRU",
+   "files": 1,
+   "units": [
+    "OHMM"
+   ]
+  },
+  {
+   "name": "SHR",
+   "files": 1,
+   "units": [
+    "DIM"
+   ]
+  },
+  {
+   "name": "SMTU",
+   "files": 1,
+   "units": [
+    "LB"
+   ]
+  },
+  {
+   "name": "SN",
+   "files": 4,
+   "units": [
+    "OHMM"
+   ]
+  },
+  {
+   "name": "SP",
+   "files": 2509,
+   "units": [
+    "MV",
+    "mV",
+    "V"
+   ]
+  },
+  {
+   "name": "sp",
+   "files": 2,
+   "units": [
+    "mV"
+   ]
+  },
+  {
+   "name": "SPC",
+   "files": 1,
+   "units": [
+    "MV"
+   ]
+  },
+  {
+   "name": "SPCG",
+   "files": 4,
+   "units": [
+    "MV"
+   ]
+  },
+  {
+   "name": "SPD",
+   "files": 1,
+   "units": []
+  },
+  {
+   "name": "SPHD",
+   "files": 16,
+   "units": [
+    "decp"
+   ]
+  },
+  {
+   "name": "SPHI",
+   "files": 36,
+   "units": [
+    "%",
+    "CFCF",
+    "DECP",
+    "decp",
+    "ft3/ft3"
+   ]
+  },
+  {
+   "name": "SPHL",
+   "files": 19,
+   "units": [
+    "decp"
+   ]
+  },
+  {
+   "name": "SPHS",
+   "files": 18,
+   "units": [
+    "decp"
+   ]
+  },
+  {
+   "name": "SPHW",
+   "files": 6,
+   "units": [
+    "decp"
+   ]
+  },
+  {
+   "name": "SPOR",
+   "files": 287,
+   "units": [
+    "PCNT",
+    "PU",
+    "pu"
+   ]
+  },
+  {
+   "name": "SPRD_W",
+   "files": 2,
+   "units": [
+    "V/V"
+   ]
+  },
+  {
+   "name": "SPRL_W",
+   "files": 2,
+   "units": [
+    "V/V"
+   ]
+  },
+  {
+   "name": "SPRS_W",
+   "files": 2,
+   "units": [
+    "V/V"
+   ]
+  },
+  {
+   "name": "SSD",
+   "files": 60,
+   "units": [
+    "CPS",
+    "cps"
+   ]
+  },
+  {
+   "name": "SSN",
+   "files": 3,
+   "units": [
+    "CPS"
+   ]
+  },
+  {
+   "name": "SW",
+   "files": 2,
+   "units": [
+    "PERCENT"
+   ]
+  },
+  {
+   "name": "SWDL",
+   "files": 2,
+   "units": [
+    "PU",
+    "pu"
+   ]
+  },
+  {
+   "name": "SWLS",
+   "files": 1,
+   "units": [
+    "PU"
+   ]
+  },
+  {
+   "name": "SWNC",
+   "files": 4,
+   "units": [
+    "NAPI"
+   ]
+  },
+  {
+   "name": "SWPOR",
+   "files": 10,
+   "units": [
+    "PU",
+    "pu"
+   ]
+  },
+  {
+   "name": "SWSS",
+   "files": 3,
+   "units": [
+    "PU",
+    "pu"
+   ]
+  },
+  {
+   "name": "T DEPTH",
+   "files": 1,
+   "units": [
+    "FT"
+   ]
+  },
+  {
+   "name": "TBHV",
+   "files": 85,
+   "units": [
+    "FT3",
+    "ft3"
+   ]
+  },
+  {
+   "name": "TEMP",
+   "files": 1355,
+   "units": [
+    "CPS",
+    "DEG",
+    "DEG F",
+    "DEGF",
+    "degF"
+   ]
+  },
+  {
+   "name": "TEMP2",
+   "files": 1,
+   "units": [
+    "DEGF"
+   ]
+  },
+  {
+   "name": "TEN",
+   "files": 13,
+   "units": [
+    "LB",
+    "LBF"
+   ]
+  },
+  {
+   "name": "TEN_ZDL",
+   "files": 1,
+   "units": []
+  },
+  {
+   "name": "TENS",
+   "files": 48,
+   "units": [
+    "LB",
+    "LBS",
+    "lbs"
+   ]
+  },
+  {
+   "name": "TENS_1",
+   "files": 2,
+   "units": []
+  },
+  {
+   "name": "TG",
+   "files": 1,
+   "units": [
+    "units"
+   ]
+  },
+  {
+   "name": "TH",
+   "files": 2,
+   "units": [
+    "PPM"
+   ]
+  },
+  {
+   "name": "THOR",
+   "files": 4,
+   "units": [
+    "PPM"
+   ]
+  },
+  {
+   "name": "TIME",
+   "files": 9,
+   "units": [
+    "MINUTES",
+    "SEC"
+   ]
+  },
+  {
+   "name": "TNPH",
+   "files": 1,
+   "units": [
+    "FRAC"
+   ]
+  },
+  {
+   "name": "TNRA",
+   "files": 1,
+   "units": []
+  },
+  {
+   "name": "TSPD",
+   "files": 4,
+   "units": [
+    "FPM"
+   ]
+  },
+  {
+   "name": "TSPD_1",
+   "files": 2,
+   "units": [
+    "FPM"
+   ]
+  },
+  {
+   "name": "TSS1",
+   "files": 1,
+   "units": [
+    "LBS"
+   ]
+  },
+  {
+   "name": "TT",
+   "files": 2,
+   "units": [
+    "MS"
+   ]
+  },
+  {
+   "name": "TT1",
+   "files": 4,
+   "units": [
+    "US",
+    "USEC"
+   ]
+  },
+  {
+   "name": "TT2",
+   "files": 4,
+   "units": [
+    "US",
+    "USEC"
+   ]
+  },
+  {
+   "name": "TT3",
+   "files": 4,
+   "units": [
+    "US",
+    "USEC"
+   ]
+  },
+  {
+   "name": "TT3FT",
+   "files": 33,
+   "units": [
+    "USEC",
+    "usec"
+   ]
+  },
+  {
+   "name": "TT3FT2",
+   "files": 1,
+   "units": [
+    "usec"
+   ]
+  },
+  {
+   "name": "TT4",
+   "files": 4,
+   "units": [
+    "US",
+    "USEC"
+   ]
+  },
+  {
+   "name": "TT5FT",
+   "files": 431,
+   "units": [
+    "USEC",
+    "usec"
+   ]
+  },
+  {
+   "name": "TT5FT2",
+   "files": 1,
+   "units": [
+    "usec"
+   ]
+  },
+  {
+   "name": "TTCAL",
+   "files": 406,
+   "units": [
+    "USEC",
+    "usec"
+   ]
+  },
+  {
+   "name": "TTEN",
+   "files": 1,
+   "units": [
+    "LB"
+   ]
+  },
+  {
+   "name": "TTTEMP",
+   "files": 75,
+   "units": [
+    "USEC",
+    "usec"
+   ]
+  },
+  {
+   "name": "TVD",
+   "files": 1,
+   "units": [
+    "F"
+   ]
+  },
+  {
+   "name": "TVDF",
+   "files": 2,
+   "units": [
+    "F"
+   ]
+  },
+  {
+   "name": "U",
+   "files": 3,
+   "units": [
+    "b/cm3",
+    "PPM"
+   ]
+  },
+  {
+   "name": "URAN",
+   "files": 4,
+   "units": [
+    "PPM"
+   ]
+  },
+  {
+   "name": "VOLTAGE",
+   "files": 1,
+   "units": [
+    "MV"
+   ]
+  },
+  {
+   "name": "VSH",
+   "files": 2,
+   "units": [
+    "PERCENT"
+   ]
+  },
+  {
+   "name": "W1",
+   "files": 15,
+   "units": [
+    "cps"
+   ]
+  },
+  {
+   "name": "W2",
+   "files": 15,
+   "units": [
+    "cps"
+   ]
+  },
+  {
+   "name": "W3",
+   "files": 15,
+   "units": [
+    "cps"
+   ]
+  },
+  {
+   "name": "W4",
+   "files": 15,
+   "units": [
+    "cps"
+   ]
+  },
+  {
+   "name": "XPHI",
+   "files": 17,
+   "units": [
+    "DECP",
+    "decp"
+   ]
+  },
+  {
+   "name": "XPOR",
+   "files": 3,
+   "units": [
+    "PERC",
+    "V/V"
+   ]
+  },
+  {
+   "name": "ZCOR",
+   "files": 14,
+   "units": [
+    "G/C3",
+    "G/CC"
+   ]
+  },
+  {
+   "name": "ZDEN",
+   "files": 16,
+   "units": [
+    "G/C3",
+    "G/CC",
+    "gm/cc"
+   ]
+  }
+ ],
+ "possibleUnitConflicts": [
+  {
+   "name": "CLL3",
+   "unit": "MMHO/M",
+   "observedQuantityClasses": [
+    "electric conductivity"
+   ],
+   "catalogueQuantityClasses": [
+    "frequency"
+   ],
+   "catalogues": [
+    "SLB"
+   ]
+  },
+  {
+   "name": "COMP",
+   "unit": "G/CC",
+   "observedQuantityClasses": [
+    "mass per volume"
+   ],
+   "catalogueQuantityClasses": [
+    "reciprocal pressure"
+   ],
+   "catalogues": [
+    "Baker_Hughes"
+   ]
+  },
+  {
+   "name": "DPRS",
+   "unit": "V/V",
+   "observedQuantityClasses": [
+    "dimensionless",
+    "volume per volume"
+   ],
+   "catalogueQuantityClasses": [
+    "pressure per time"
+   ],
+   "catalogues": [
+    "Baker_Hughes"
+   ]
+  },
+  {
+   "name": "DRH1",
+   "unit": "g/cc",
+   "observedQuantityClasses": [
+    "mass per volume"
+   ],
+   "catalogueQuantityClasses": [
+    "pressure"
+   ],
+   "catalogues": [
+    "SLB"
+   ]
+  },
+  {
+   "name": "DTEMP",
+   "unit": "DEG F",
+   "observedQuantityClasses": [
+    "temperature interval",
+    "thermodynamic temperature"
+   ],
+   "catalogueQuantityClasses": [
+    "temperature interval per length"
+   ],
+   "catalogues": [
+    "Baker_Hughes"
+   ]
+  },
+  {
+   "name": "GR",
+   "unit": "CPS",
+   "observedQuantityClasses": [
+    "frequency"
+   ],
+   "catalogueQuantityClasses": [
+    "api gamma ray"
+   ],
+   "catalogues": [
+    "Baker_Atlas",
+    "Baker_Hughes",
+    "Numar_MRI_Logging",
+    "SLB"
+   ]
+  },
+  {
+   "name": "GR",
+   "unit": "cps",
+   "observedQuantityClasses": [
+    "frequency"
+   ],
+   "catalogueQuantityClasses": [
+    "api gamma ray"
+   ],
+   "catalogues": [
+    "Baker_Atlas",
+    "Baker_Hughes",
+    "Numar_MRI_Logging",
+    "SLB"
+   ]
+  },
+  {
+   "name": "HVOL",
+   "unit": "F3",
+   "observedQuantityClasses": [
+    "volume"
+   ],
+   "catalogueQuantityClasses": [
+    "dimensionless"
+   ],
+   "catalogues": [
+    "SLB"
+   ]
+  },
+  {
+   "name": "MI",
+   "unit": "OHM-M",
+   "observedQuantityClasses": [
+    "electrical resistivity"
+   ],
+   "catalogueQuantityClasses": [
+    "electric current"
+   ],
+   "catalogues": [
+    "Baker_Hughes"
+   ]
+  },
+  {
+   "name": "NEU",
+   "unit": "NAPI",
+   "observedQuantityClasses": [
+    "api neutron"
+   ],
+   "catalogueQuantityClasses": [
+    "frequency"
+   ],
+   "catalogues": [
+    "Baker_Hughes"
+   ]
+  },
+  {
+   "name": "RLL",
+   "unit": "OHMM",
+   "observedQuantityClasses": [
+    "electrical resistivity"
+   ],
+   "catalogueQuantityClasses": [
+    "frequency"
+   ],
+   "catalogues": [
+    "SLB"
+   ]
+  },
+  {
+   "name": "TEMP",
+   "unit": "CPS",
+   "observedQuantityClasses": [
+    "frequency"
+   ],
+   "catalogueQuantityClasses": [
+    "temperature interval",
+    "thermodynamic temperature"
+   ],
+   "catalogues": [
+    "Baker_Hughes",
+    "Halliburton",
+    "SLB"
+   ]
+  },
+  {
+   "name": "TEMP",
+   "unit": "DEG",
+   "observedQuantityClasses": [
+    "plane angle"
+   ],
+   "catalogueQuantityClasses": [
+    "temperature interval",
+    "thermodynamic temperature"
+   ],
+   "catalogues": [
+    "Baker_Hughes",
+    "Halliburton",
+    "SLB"
+   ]
+  }
+ ]
+}

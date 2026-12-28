@@ -1,0 +1,42 @@
+meta {
+  name: W18 Import Second Log Same Wellbore
+  type: http
+  seq: 18
+}
+
+put {
+  url: {{host}}/dataspaces/{{wellsDataspaceId}}/import/logs
+  body: json
+  auth: none
+}
+
+headers {
+  data-partition-id: {{data-partition-id}}
+  Authorization: Bearer {{access_token}}
+}
+
+body:json {
+  {
+    "id": "osdu:work-product-component--WellLog:SYNTH-LOG-Y"
+  }
+}
+
+docs {
+  T-W2.3 (UC-W2). SYNTH-LOG-Y belongs to the same wellbore: a second ChannelSet
+  is created, the Well and Wellbore are reused (objectsStored counts only what
+  was written in this call: ChannelSet + re-put anchors).
+}
+
+tests {
+  test("status is 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+
+  test("second log attaches to the existing wellbore", function () {
+    const b = res.getBody();
+    expect(b.channelSetUuid).to.equal("6176dd5d-cb3d-59be-b841-0c8bc8a25cb4");
+    expect(b.wellboreUuid).to.equal("66d11b1c-baae-5369-ab19-c8c78ce327b2");
+    expect(b.wellUuid).to.equal("d28bbf79-bd17-596a-a7ad-cf42e176435f");
+    expect(b.mnemonics).to.deep.equal(["DEPTH", "NPHI"]);
+  });
+}

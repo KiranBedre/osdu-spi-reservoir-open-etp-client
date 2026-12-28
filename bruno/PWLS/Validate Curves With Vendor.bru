@@ -1,0 +1,47 @@
+meta {
+  name: Validate Curves With Vendor
+  type: http
+  seq: 11
+}
+
+post {
+  url: {{host}}/vocab/pwls/validate
+  body: json
+  auth: none
+}
+
+headers {
+  data-partition-id: {{data-partition-id}}
+  Authorization: Bearer {{access_token}}
+}
+
+docs {
+  Same rules as the import/witsml guard: a top-level `vendor` settles collisions,
+  unknown mnemonics come back with `matchedVia: none`, and a unit that does not
+  fit the resolved quantity class is reported `unitCompatible: false`.
+}
+
+body:json {
+  {
+    "vendor": "Bruno Vendor",
+    "curves": [
+      { "mnemonic": "CCL", "uom": "mV" },
+      { "mnemonic": "BRUNOXYZ", "uom": "ohm.m" },
+      { "mnemonic": "NOTACURVE_BRUNO" }
+    ]
+  }
+}
+
+tests {
+  test("status is 200 or 201", function () {
+    expect(res.getStatus()).to.be.oneOf([200, 201]);
+  });
+  test("per-curve verdicts", function () {
+    const r = res.getBody().results;
+    const by = Object.fromEntries(r.map(x => [x.mnemonic, x]));
+    expect(by.CCL.vendor).to.equal("Bruno Vendor");
+    expect(by.CCL.unitCompatible).to.equal(true);
+    expect(by.BRUNOXYZ.unitCompatible).to.equal(false);
+    expect(by.NOTACURVE_BRUNO.matchedVia).to.equal("none");
+  });
+}

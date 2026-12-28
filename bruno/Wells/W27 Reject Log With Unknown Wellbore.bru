@@ -1,0 +1,41 @@
+meta {
+  name: W27 Reject Log With Unknown Wellbore
+  type: http
+  seq: 27
+}
+
+put {
+  url: {{host}}/dataspaces/{{wellsDataspaceId}}/import/logs
+  body: json
+  auth: none
+}
+
+headers {
+  data-partition-id: {{data-partition-id}}
+  Authorization: Bearer {{access_token}}
+}
+
+body:json {
+  {
+    "id": "osdu:work-product-component--WellLog:SYNTH-LOG-OTHER"
+  }
+}
+
+docs {
+  T-W5.4 (UC-W5). SYNTH-LOG-OTHER's WellboreID names a record the Wellbore DDMS
+  does not have: without an explicit wellboreUuid the gateway answers 404 naming
+  the missing wellbore (not a misleading "has no WellID"), stores nothing.
+}
+
+tests {
+  test("status is 404", function () {
+    expect(res.getStatus()).to.equal(404);
+  });
+
+  test("message names the missing wellbore and the log", function () {
+    const msg = JSON.stringify(res.getBody());
+    expect(msg).to.include("osdu:master-data--Wellbore:OTHER");
+    expect(msg).to.include("SYNTH-LOG-OTHER");
+    expect(msg).to.include("wellboreUuid");
+  });
+}

@@ -1,0 +1,35 @@
+meta {
+  name: Unknown Project Rejected
+  type: http
+  seq: 10
+}
+
+post {
+  url: {{host}}/dataspaces/{{seededDataspaceId}}/collaboration
+  body: json
+  auth: none
+}
+
+headers {
+  data-partition-id: {{data-partition-id}}
+  Authorization: Bearer {{access_token}}
+}
+
+body:json {
+  {
+    "project": "osdu:master-data--CollaborationProject:00000000-0000-0000-0000-000000000000",
+    "membership": "trusted"
+  }
+}
+
+docs {
+  An explicit `project` that PWS does not know answers 404 (the route never
+  creates a project under a caller-supplied id).
+}
+
+tests {
+  test("status is 404", function () {
+    expect(res.getStatus()).to.equal(404);
+    expect(res.getBody().message).to.match(/not found in PWS/);
+  });
+}

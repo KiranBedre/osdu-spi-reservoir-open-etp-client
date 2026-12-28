@@ -1,0 +1,31 @@
+meta {
+  name: W05 Reset WDMS Stub
+  type: http
+  seq: 5
+}
+
+delete {
+  url: {{wdmsStubHost}}/_stub/state
+  body: none
+  auth: none
+}
+
+headers {
+  data-partition-id: {{data-partition-id}}
+  Authorization: Bearer {{access_token}}
+}
+
+docs {
+  Wells (WDMS stub). Resets the canned Wellbore DDMS stub (devops/scripts/wdms-
+  stub.js): call log and the simulated Storage inventory. Every later request in
+  this folder reads WellLog / WellboreTrajectory records from the stub, so the
+  gateway under test must run with RDMS_OSDU_URL pointing at it (CI:
+  devops/scripts/ci-stack-env.sh). A failure here means the stub is not
+  reachable at wdmsStubHost.
+}
+
+tests {
+  test("status is 204", function () {
+    expect(res.getStatus()).to.equal(204);
+  });
+}

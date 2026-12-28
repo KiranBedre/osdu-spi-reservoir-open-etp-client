@@ -1,0 +1,110 @@
+meta {
+  name: Put Seed Grid Arrays
+  type: http
+  seq: 2
+}
+
+put {
+  url: {{host}}/dataspaces/{{testDataspaceId}}/resources/arrays
+  body: json
+  auth: none
+}
+
+headers {
+  data-partition-id: {{data-partition-id}}
+  Authorization: Bearer {{access_token}}
+}
+
+script:pre-request {
+  req.setBody(
+  [
+    {
+      "ContainerType": "eml20.obj_EpcExternalPartReference",
+      "ContainerUuid": bru.getVar("gridsProxyUuid"),
+      "PathInResource": "/RESQML/" + bru.getVar("gridsGridUuid") + "/points",
+      "Dimensions": [
+        2,
+        9,
+        3
+      ],
+      "Data": [
+        0,
+        0,
+        0,
+        100,
+        0,
+        0,
+        200,
+        0,
+        0,
+        0,
+        100,
+        0,
+        100,
+        100,
+        0,
+        200,
+        100,
+        0,
+        0,
+        200,
+        0,
+        100,
+        200,
+        0,
+        200,
+        200,
+        0,
+        0,
+        0,
+        100,
+        100,
+        0,
+        100,
+        200,
+        0,
+        100,
+        0,
+        100,
+        100,
+        100,
+        100,
+        100,
+        200,
+        100,
+        100,
+        0,
+        200,
+        100,
+        100,
+        200,
+        100,
+        200,
+        200,
+        100
+      ],
+      "ArrayType": "Float64Array"
+    }
+  ]
+  );
+}
+
+docs {
+  Writes the corner-point `points` array of the seed grid (eml20
+  EpcExternalPartReference container) through the generic JSON array route, the
+  same lane Put Grid Binding Arrays uses. Binary per-array uploads are covered in
+  the Arrays folder.
+}
+
+tests {
+  test("status is 200 or 201", function () {
+    expect(res.getStatus()).to.be.oneOf([200, 201]);
+  });
+
+  test("every array was accepted", function () {
+    const b = res.getBody();
+    const list = Array.isArray(b) ? b : [b];
+    expect(list.length).to.be.greaterThan(0);
+    list.forEach(function (r) { expect(r === true || (r && r.success === true), JSON.stringify(r)).to.equal(true); });
+  });
+}

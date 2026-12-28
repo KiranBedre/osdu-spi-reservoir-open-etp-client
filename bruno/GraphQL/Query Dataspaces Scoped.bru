@@ -1,0 +1,51 @@
+meta {
+  name: Query Dataspaces Scoped
+  type: http
+  seq: 3
+}
+
+post {
+  url: {{graphqlHost}}
+  body: json
+  auth: none
+}
+
+headers {
+  data-partition-id: {{data-partition-id}}
+  Authorization: Bearer {{access_token}}
+}
+
+body:json {
+  {
+    "query": "query($uris: [String!]) { dataspaces(uris: $uris) { uri name } }",
+    "variables": {
+      "uris": [
+        "eml:///dataspace('{{seededDataspaceIdRaw}}')",
+        "eml:///dataspace('test/does-not-exist-{{$timestamp}}')"
+      ]
+    }
+  }
+}
+
+docs {
+  Route coverage: POST /graphql dataspaces(uris:) (issue #276). The optional
+  `uris` argument scopes the lookup to those dataspaces (GetDataspaceInfo on the
+  store, no tenant-wide listing); unknown or unreadable URIs are omitted.
+}
+
+tests {
+  test("status is 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+
+  test("returns only the existing requested dataspace", function () {
+    const body = res.getBody();
+    expect(body.errors, JSON.stringify(body.errors)).to.equal(undefined);
+    expect(body.data.dataspaces).to.deep.equal([
+      {
+        uri: "eml:///dataspace('" + bru.getEnvVar("seededDataspaceIdRaw") + "')",
+        name: bru.getEnvVar("seededDataspaceIdRaw")
+      }
+    ]);
+  });
+}

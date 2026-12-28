@@ -1,0 +1,37 @@
+meta {
+  name: W36 Mark Minted Records As Ingested
+  type: http
+  seq: 36
+}
+
+post {
+  url: {{wdmsStubHost}}/_stub/storage
+  body: json
+  auth: none
+}
+
+headers {
+  data-partition-id: {{data-partition-id}}
+  Authorization: Bearer {{access_token}}
+}
+
+body:json {
+  {
+    "ids": {{wdmsMintedIds}}
+  }
+}
+
+docs {
+  T-W3.4 step 2: simulate the ingestion of W35's manifest by telling the stub
+  Storage that all four master-data ids now exist.
+}
+
+tests {
+  test("status is 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+
+  test("all four ids are now catalogued", function () {
+    expect(res.getBody().existing.slice().sort()).to.deep.equal(JSON.parse(bru.getVar("wdmsMintedIds")));
+  });
+}

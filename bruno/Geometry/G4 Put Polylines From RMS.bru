@@ -1,0 +1,64 @@
+meta {
+  name: G4 Put Polylines From RMS
+  type: http
+  seq: 4
+}
+
+put {
+  url: {{host}}/dataspaces/{{testDataspaceId}}/import/polylines
+  body: json
+  auth: none
+}
+
+headers {
+  data-partition-id: {{data-partition-id}}
+  Authorization: Bearer {{access_token}}
+}
+
+body:json {
+  {
+    "title": "Bruno fault sticks",
+    "crs": { "osduCrsId": "Projected:EPSG::25832", "osduVerticalCrsId": "Vertical:EPSG::5714" },
+    "format": "rms",
+    "text": "456100 5930200 1612.5\n456125 5930210 1614.1\n999 999 999\n456300 5930400 1620.0\n456325 5930410 1621.2\n456350 5930420 1622.0\n999 999 999\n",
+    "closed": false,
+    "originator": "BrunoCLI"
+  }
+}
+
+script:post-response {
+  const b = res.getBody();
+  if (b && b.uuid) {
+    bru.setVar("geomPolylineSetUuid", b.uuid);
+  }
+  if (b && b.crs && b.crs.uuid) {
+    bru.setVar("geomCrs25832Uuid", b.crs.uuid);
+  }
+}
+
+docs {
+  Route coverage: PUT /dataspaces/:ds/import/polylines with IRAP-classic
+  `999 999 999` terminated lines and a CRS given as OSDU ids that does NOT exist
+  yet: the lane creates it in the same batch (crs.created=true), so objects =
+  CRS + HDF proxy + PolylineSetRepresentation.
+}
+
+tests {
+  test("status is 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+
+  test("wrote 2 polylines and created the CRS on the fly", function () {
+    const b = res.getBody();
+    expect(b.type).to.equal("resqml20.obj_PolylineSetRepresentation");
+    expect(b.format).to.equal("rms");
+    expect(b.polylineCount).to.equal(2);
+    expect(b.nodeCount).to.equal(5);
+    expect(b.crs.created).to.be.a("boolean");
+    expect(b.crs.osduCrsId).to.equal("Projected:EPSG::25832");
+    expect(b.crs.uuid).to.not.equal(bru.getVar("geomCrsUuid"));
+    // PolylineSet + HDF proxy, plus the CRS when it was minted on the fly
+    expect(b.objects).to.equal(b.crs.created ? 3 : 2);
+    expect(b.arrays).to.equal(2);
+  });
+}

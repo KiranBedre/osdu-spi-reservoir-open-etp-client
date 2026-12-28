@@ -1,0 +1,41 @@
+meta {
+  name: D70 Drogon Array Where Guard Missing Array
+  type: http
+  seq: 70
+}
+
+post {
+  url: {{host}}/query/arrays
+  body: json
+  auth: none
+}
+
+headers {
+  data-partition-id: {{data-partition-id}}
+  Authorization: Bearer {{access_token}}
+}
+
+body:json {
+  {
+    "dataspaceId": "{{drogonDataspaceIdRaw}}",
+    "op": "where",
+    "target": {
+      "dataObjectType": "{{drogonPropType}}",
+      "guid": "{{drogonStatGuid}}",
+      "pathInResource": "/RESQML/{{drogonStatGuid}}/does_not_exist"
+    },
+    "rangeLo": 0,
+    "rangeHi": 1
+  }
+}
+
+docs {
+  Array-compute coverage (30/31). Guard: a pathInResource that does not exist under an existing object ->
+      404 (ENOT_FOUND), not a 500 and not an empty 200.
+}
+
+tests {
+  test("status is 404", function () {
+        expect(res.getStatus()).to.equal(404);
+      });
+}

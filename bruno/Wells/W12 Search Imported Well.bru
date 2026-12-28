@@ -1,0 +1,35 @@
+meta {
+  name: W12 Search Imported Well
+  type: http
+  seq: 12
+}
+
+get {
+  url: {{host}}/wells?name=SYNTH-1&dataspace={{wellsDataspaceIdRaw}}
+  body: none
+  auth: none
+}
+
+headers {
+  data-partition-id: {{data-partition-id}}
+  Authorization: Bearer {{access_token}}
+}
+
+docs {
+  T-W1.6. The well search lists the imported well under its uuidV5 uuid with the
+  WDMS FacilityName as title and the test dataspace.
+}
+
+tests {
+  test("status is 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+
+  test("imported well is discoverable by name", function () {
+    const wells = res.getBody();
+    const hit = wells.find(w => w.uuid === "d28bbf79-bd17-596a-a7ad-cf42e176435f");
+    expect(hit, "well d28bbf79-bd17-596a-a7ad-cf42e176435f").to.not.equal(undefined);
+    expect(hit.name).to.equal("SYNTH-1");
+    expect(hit.dataspace).to.equal(bru.getEnvVar("wellsDataspaceIdRaw"));
+  });
+}

@@ -1,0 +1,38 @@
+meta {
+  name: Search Wells Scoped Dataspaces
+  type: http
+  seq: 40
+}
+
+get {
+  url: {{host}}/wells?name=*&dataspace={{seededDataspaceIdRaw}},{{wellsDataspaceIdRaw}},test/does-not-exist-{{$timestamp}}&include=logs
+  body: none
+  auth: none
+}
+
+headers {
+  data-partition-id: {{data-partition-id}}
+  Authorization: Bearer {{access_token}}
+}
+
+docs {
+  Route coverage: GET /wells?dataspace=a,b (issue #276). `dataspace` accepts a
+  comma-separated list; the gateway resolves it with a scoped dataspace lookup
+  (no tenant-wide GetDataspaces) and searches only those. Unknown dataspaces are
+  skipped, so every hit must belong to one of the requested dataspaces.
+}
+
+tests {
+  test("status is 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+
+  test("every hit belongs to a requested dataspace", function () {
+    const body = res.getBody();
+    expect(body).to.be.an("array");
+    const allowed = [bru.getEnvVar("seededDataspaceIdRaw"), bru.getEnvVar("wellsDataspaceIdRaw")];
+    body.forEach(function (w) {
+      expect(allowed, w.dataspace).to.include(w.dataspace);
+    });
+  });
+}

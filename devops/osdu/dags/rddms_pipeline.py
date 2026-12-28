@@ -52,9 +52,23 @@ Scenario recipes (everything not listed uses the defaults below):
   * Build manifest only (no catalog push):
         { "dataspace": "team/p1", "steps": { "ingest": false } }
 
-  * Ingest via the Osdu_ingest workflow instead of a direct Storage PUT:
-        { "dataspace": "team/p1", "epc": "...", "ingestMode": "workflow" }
-        (ingestMode: "records" (default, direct Storage PUT) | "workflow")
+  * Ingest directly via Storage PUT instead of the Osdu_ingest workflow:
+        { "dataspace": "team/p1", "epc": "...", "ingestMode": "records" }
+        (ingestMode: "workflow" (default: Osdu_ingest DAG = schema + referential
+        + entitlement QC, run polled until finished) | "records" (direct Storage
+        PUT, schema-only QC, synchronous))
+
+  * Register missing OSDU schemas before ingesting (gateway RDMS_SCHEMA_DIR):
+        { "dataspace": "team/p1", "registerMissingSchemas": true }
+
+Ingestion QC lives in ONE place: build_manifest calls the gateway
+``POST /manifests/build`` with ``ingest``/``registerMissingSchemas`` (the same
+option as ``autoIngest`` on the EPC uploader), so kind remapping, schema guard
+and ACL/legal stamping (from the dataspace CustomData) are identical whether a
+manifest is pushed from this DAG, from the EPC upload or from a direct REST
+call. ``ingest_records`` only reports the gateway result and, in workflow
+mode, polls the Workflow Service run. The DAG falls back to pushing itself only
+when ``conf.manifest`` is pre-supplied and build_manifest is skipped.
 
   * Validate an existing dataspace only:
         { "dataspace": "team/p1",
@@ -99,7 +113,11 @@ DAG_ID = "Rddms_pipeline"
 STORAGE_BATCH_SIZE = 500
 MANIFEST_POLL_INTERVAL_S = 5
 MANIFEST_POLL_TIMEOUT_S = 25 * 60
+WORKFLOW_POLL_INTERVAL_S = 10
+WORKFLOW_POLL_TIMEOUT_S = 20 * 60
+WORKFLOW_TERMINAL = {"finished", "failed", "success"}
 HTTP_TIMEOUT_S = 120
+DEFAULT_INGEST_MODE = "workflow"
 
 # Default on/off state for each stage. conf.steps overrides individual keys.
 DEFAULT_STEPS = {
@@ -219,14 +237,20 @@ def resolve_config(**context: Any) -> dict:
             "viewers": _var_json("ACL_VIEWERS"),
         },
         "countries": conf.get("countries") or ["US"],
-        # ingest target: 'records' (direct Storage PUT) or 'workflow'
-        # (submit manifest to the Osdu_ingest Airflow DAG via Workflow Service)
-        "ingestMode": (conf.get("ingestMode") or "records").lower(),
+        # ingest target: 'workflow' (default; manifest submitted to the
+        # Osdu_ingest Airflow DAG via Workflow Service) or 'records' (direct
+        # Storage PUT). Same semantics as the gateway `ingest` option.
+        "ingestMode": (conf.get("ingestMode") or DEFAULT_INGEST_MODE).lower(),
         "ingestWorkflow": conf.get("ingestWorkflow") or "Osdu_ingest",
+        "registerMissingSchemas": bool(conf.get("registerMissingSchemas", False)),
+        # poll the workflow run until terminal (workflow mode only)
+        "pollWorkflow": bool(conf.get("pollWorkflow", True)),
         # ingest may run against a pre-supplied manifest (build skipped)
         "manifest": conf.get("manifest"),
     }
 
+    if cfg["ingestMode"] not in ("workflow", "records"):
+        raise AirflowFailException(f"conf.ingestMode must be 'workflow' or 'records', got {cfg['ingestMode']!r}")
     if not cfg["rddms_url"]:
         raise AirflowFailException("RDDMS_URL not set (Variable or conf.rddms_url)")
     if not cfg["token"]:
@@ -282,7 +306,7 @@ def upload_epc(**context: Any) -> dict:
     if cfg["h5"]:
         h5_path, h5_tmp = _resolve_file(cfg["h5"])
 
-    url = f"{cfg['rddms_url']}/dataspaces/{cfg['dataspace']}/epc/upload"
+    url = f"{cfg['rddms_url']}/dataspaces/{cfg['dataspace']}/epc"
     files = []
     fhs = []
     try:
@@ -293,7 +317,7 @@ def upload_epc(**context: Any) -> dict:
             fh = open(h5_path, "rb")
             fhs.append(fh)
             files.append(("h5", (os.path.basename(h5_path), fh, "application/octet-stream")))
-        resp = requests.post(
+        resp = requests.put(
             url, headers=_headers(cfg, json_body=False), files=files,
             timeout=max(HTTP_TIMEOUT_S, 600),
         )
@@ -368,6 +392,9 @@ def _patch_manifest(manifest: dict, cfg: dict) -> dict:
 
 
 def build_manifest(**context: Any) -> dict:
+    """Build the manifest on the gateway; when steps.ingest is on, the gateway
+    also ingests it (build&ingest) so catalog QC is not duplicated here.
+    Returns ``{"manifest": ..., "catalogIngestion": ...|None}``."""
     cfg = context["ti"].xcom_pull(task_ids="resolve_config")
     _require_step(cfg, "buildManifest")
 
@@ -376,6 +403,10 @@ def build_manifest(**context: Any) -> dict:
               "createMissingReferences", "followReferences", "tags"):
         if cfg.get(k) is not None:
             body[k] = cfg[k]
+    ingest_here = cfg["steps"].get("ingest", DEFAULT_STEPS["ingest"])
+    if ingest_here:
+        body["ingest"] = cfg["ingestMode"]
+        body["registerMissingSchemas"] = cfg["registerMissingSchemas"]
 
     url = f"{cfg['rddms_url']}/manifests/build"
     resp = requests.post(url, headers=_headers(cfg), json=body, timeout=HTTP_TIMEOUT_S)
@@ -386,7 +417,7 @@ def build_manifest(**context: Any) -> dict:
         job_id = job["jobId"]
         logger.info("Manifest build job %s started; polling...", job_id)
         deadline = time.time() + MANIFEST_POLL_TIMEOUT_S
-        job_url = f"{cfg['rddms_url']}/manifests/jobs/{job_id}"
+        job_url = f"{cfg['rddms_url']}/jobs/{job_id}"
         while True:
             if time.time() > deadline:
                 raise AirflowFailException(f"manifest job {job_id} timed out")
@@ -395,23 +426,81 @@ def build_manifest(**context: Any) -> dict:
             jr.raise_for_status()
             jdoc = jr.json()
             status = jdoc.get("status")
-            if status == "completed":
-                manifest = jdoc.get("manifest")
+            if status == "succeeded":
+                result = jdoc.get("result") or {}
+                manifest = result.get("manifest")
+                ingestion = result.get("catalogIngestion")
                 break
-            if status == "failed":
-                raise AirflowFailException(f"manifest job failed: {jdoc.get('error')}")
+            if status in ("failed", "canceled"):
+                raise AirflowFailException(f"manifest job {status}: {jdoc.get('error')}")
             logger.info("manifest job %s: %s", job_id, status)
     else:
         manifest = resp.json()
+        ingestion = manifest.pop("catalogIngestion", None) if isinstance(manifest, dict) else None
 
     if not isinstance(manifest, dict):
         raise AirflowFailException("manifest build returned no manifest body")
-    manifest = _patch_manifest(manifest, cfg)
     wpc = len(manifest.get("Data", {}).get("WorkProductComponents") or [])
     logger.info("Manifest built: %d WPCs, %d MasterData, %d ReferenceData",
                 wpc, len(manifest.get("MasterData") or []),
                 len(manifest.get("ReferenceData") or []))
-    return manifest
+    if ingest_here and ingestion is None:
+        raise AirflowFailException(
+            "gateway did not return catalogIngestion although ingest was requested "
+            "(gateway predates the build&ingest option? upgrade open-etp-client)"
+        )
+    return {"manifest": manifest, "catalogIngestion": ingestion}
+
+
+def _poll_workflow_run(cfg: dict, workflow: str, run_id: str) -> dict:
+    url = f"{cfg['osdu_url']}/api/workflow/v1/workflow/{workflow}/workflowRun/{run_id}"
+    deadline = time.time() + WORKFLOW_POLL_TIMEOUT_S
+    while True:
+        r = requests.get(url, headers=_headers(cfg), timeout=HTTP_TIMEOUT_S)
+        r.raise_for_status()
+        run = r.json()
+        status = str(run.get("status", "")).lower()
+        if status in WORKFLOW_TERMINAL:
+            return run
+        if time.time() > deadline:
+            raise AirflowFailException(f"workflow run {run_id} still '{status}' after {WORKFLOW_POLL_TIMEOUT_S}s")
+        logger.info("workflow %s run %s: %s", workflow, run_id, status or "pending")
+        time.sleep(WORKFLOW_POLL_INTERVAL_S)
+
+
+def _report_ingestion(cfg: dict, ingestion: dict) -> dict:
+    """Turn the gateway catalogIngestion result into the task result; fail the
+    task on hard errors; poll the workflow run when one was submitted."""
+    if ingestion.get("unsupportedKinds"):
+        logger.warning("Kinds skipped (no OSDU schema): %s", ingestion["unsupportedKinds"])
+    if ingestion.get("registeredSchemas"):
+        logger.info("Schemas registered: %s", ingestion["registeredSchemas"])
+    if ingestion.get("remappedKinds"):
+        logger.info("Kinds remapped to registered schema: %s", ingestion["remappedKinds"])
+    status = str(ingestion.get("status", "")).lower()
+    if status == "failed" or ingestion.get("error"):
+        raise AirflowFailException(f"catalog ingestion failed: {ingestion.get('error')}")
+    if status == "partial" or ingestion.get("failedCount"):
+        raise AirflowFailException(
+            f"catalog ingestion partial: {ingestion.get('failedCount')} record(s) failed; "
+            f"sample: {json.dumps(ingestion.get('failures') or [])[:1500]}"
+        )
+    if status == "skipped":
+        logger.warning("Catalog ingestion skipped by gateway: %s", json.dumps(ingestion)[:800])
+
+    run_id = ingestion.get("workflowRunId")
+    if run_id and cfg["pollWorkflow"]:
+        if not cfg["osdu_url"]:
+            logger.warning("OSDU_URL not set - cannot poll workflow run %s", run_id)
+        else:
+            run = _poll_workflow_run(cfg, cfg["ingestWorkflow"], run_id)
+            ingestion = {**ingestion, "workflowStatus": run.get("status")}
+            if str(run.get("status", "")).lower() == "failed":
+                raise AirflowFailException(f"workflow run {run_id} failed: {json.dumps(run)[:1500]}")
+            logger.info("workflow run %s: %s", run_id, run.get("status"))
+    else:
+        logger.info("Catalog ingestion: %s", json.dumps({k: v for k, v in ingestion.items() if k != 'errors'})[:1500])
+    return ingestion
 
 
 # ---------------------------------------------------------------------------
@@ -433,9 +522,13 @@ def ingest_records(**context: Any) -> dict:
     cfg = context["ti"].xcom_pull(task_ids="resolve_config")
     _require_step(cfg, "ingest")
 
-    manifest = context["ti"].xcom_pull(task_ids="build_manifest")
-    if not manifest:
-        manifest = cfg.get("manifest")
+    built = context["ti"].xcom_pull(task_ids="build_manifest") or {}
+    # Normal path: the gateway already ingested during build (single QC).
+    if built.get("catalogIngestion") is not None:
+        return _report_ingestion(cfg, built["catalogIngestion"])
+
+    # Fallback path: build skipped, manifest pre-supplied in conf -> push here.
+    manifest = built.get("manifest") or cfg.get("manifest")
     if not manifest:
         raise AirflowFailException(
             "ingest is on but no manifest available (build_manifest was skipped "
@@ -443,8 +536,9 @@ def ingest_records(**context: Any) -> dict:
         )
     if not cfg["osdu_url"]:
         raise AirflowFailException("OSDU_URL not set (Variable or conf.osdu_url)")
+    manifest = _patch_manifest(manifest, cfg)
 
-    # Workflow mode: hand the whole manifest to the Osdu_ingest DAG and return.
+    # Workflow mode: hand the whole manifest to the Osdu_ingest DAG.
     if cfg["ingestMode"] == "workflow":
         wf = cfg["ingestWorkflow"]
         url = f"{cfg['osdu_url']}/api/workflow/v1/workflow/{wf}/workflowRun"
@@ -464,8 +558,8 @@ def ingest_records(**context: Any) -> dict:
         run = r.json()
         logger.info("Submitted manifest to workflow %s: runId=%s status=%s",
                     wf, run.get("runId"), run.get("status"))
-        return {"status": "submitted", "workflow": wf,
-                "runId": run.get("runId"), "workflowStatus": run.get("status")}
+        return _report_ingestion(cfg, {"workflowRunId": run.get("runId"), "workflow": wf,
+                                       "status": "submitted"})
 
     records = _collect_records(manifest)
     if not records:

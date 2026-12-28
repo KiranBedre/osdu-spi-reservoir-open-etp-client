@@ -1,0 +1,28 @@
+meta {
+  name: Reset OSDU Stub
+  type: http
+  seq: 1
+}
+
+delete {
+  url: {{wdmsStubHost}}/_stub/state
+  body: none
+  auth: none
+}
+
+headers {
+  data-partition-id: {{data-partition-id}}
+  Authorization: Bearer {{access_token}}
+}
+
+docs {
+  Collaboration (PWS stub). Resets devops/scripts/wdms-stub.js: call log,
+  simulated Storage inventory and Project-and-Workflow projects. The gateway
+  under test must run with RDMS_OSDU_URL pointing at the stub.
+}
+
+tests {
+  test("status is 204", function () {
+    expect(res.getStatus()).to.equal(204);
+  });
+}

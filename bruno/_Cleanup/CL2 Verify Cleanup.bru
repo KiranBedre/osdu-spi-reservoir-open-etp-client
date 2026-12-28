@@ -22,8 +22,16 @@ tests {
 
   test("test dataspace no longer listed", function () {
     const body = res.getBody();
-    const ids = body.map(ds => ds.DataspaceId || ds.dataspaceId || ds.id || '');
-    const testDs = bru.getVar("testDataspaceIdRaw") || "test/bruno-collection";
-    expect(ids).to.not.include(testDs);
+    expect(body).to.be.an("array");
+    const ids = body.map(ds => {
+      const fromUri = /^eml:\/\/\/dataspace\('([^']+)'\)$/.exec(ds.uri || "");
+      return fromUri && fromUri[1];
+    });
+    ids.forEach(id => expect(id).to.be.a("string").and.not.equal(""));
+    ["testDataspaceIdRaw", "crudDataspaceIdRaw", "cloneDataspaceIdRaw", "copyDataspaceIdRaw",
+     "drogonDataspaceIdRaw", "witsmlDataspaceIdRaw", "prodmlDataspaceIdRaw", "wellsDataspaceIdRaw"].forEach(function (v) {
+      // Runtime var wins when a folder derived a run-unique name (Clone Dataspace).
+      expect(ids, v).to.not.include(bru.getVar(v) || bru.getEnvVar(v));
+    });
   });
 }

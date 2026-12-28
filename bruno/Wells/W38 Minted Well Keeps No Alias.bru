@@ -1,0 +1,36 @@
+meta {
+  name: W38 Minted Well Keeps No Alias
+  type: http
+  seq: 38
+}
+
+get {
+  url: {{host}}/dataspaces/{{wellsDataspaceId}}/resources/witsml21.Well/{{wellsWellUuid}}?$format=json
+  body: none
+  auth: none
+}
+
+headers {
+  data-partition-id: {{data-partition-id}}
+  Authorization: Bearer {{access_token}}
+}
+
+docs {
+  T-W3.5 design decision (WellboreDdmsReplacement §9 UC-W3 step 5): the build
+  does NOT write the minted SRN back as an osdu alias. The uuid -> SRN mapping
+  (partition:master-data--Well:uuid) IS the identity of an RDDMS-born well, so a
+  later import or build resolves it deterministically without a write-back. This
+  test pins that choice.
+}
+
+tests {
+  test("status is 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+
+  test("no osdu alias on the RDDMS-born well after the manifest build", function () {
+    const b = [].concat(res.getBody())[0];
+    const alias = (b.Aliases || []).find(a => a.Authority === "osdu");
+    expect(alias).to.equal(undefined);
+  });
+}

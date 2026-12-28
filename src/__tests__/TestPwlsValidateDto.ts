@@ -5,10 +5,10 @@ import { ArgumentMetadata, BadRequestException, ValidationPipe } from "@nestjs/c
 
 import PwlsController, {
   CurveValidationRequestDto
-} from "../lib/restApi/read-etp.module/Pwls.controller";
+} from "../lib/restApi/read-etp.module/Pwls.handler";
 
 /**
- * Regression tests for POST /pwls/validate.
+ * Regression tests for POST /vocab/pwls/validate.
  *
  * Guards against a class-validator regression where an under-decorated DTO plus
  * the default `forbidUnknownValues` rejected every request body with
@@ -18,7 +18,7 @@ import PwlsController, {
  *  - the request DTO run through the real global ValidationPipe (type contract), and
  *  - the controller handler (business semantics for missing/unknown mnemonics).
  */
-describe("POST /pwls/validate", () => {
+describe("POST /vocab/pwls/validate", () => {
   const meta: ArgumentMetadata = {
     type: "body",
     metatype: CurveValidationRequestDto,
